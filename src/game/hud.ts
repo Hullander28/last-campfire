@@ -12,6 +12,14 @@ const ICONS = {
   sun: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg>`,
   moon: `<svg viewBox="0 0 24 24"><path d="M15 4.2A8 8 0 1 0 19.8 15 6.4 6.4 0 0 1 15 4.2z"/></svg>`,
   snow: `<svg viewBox="0 0 24 24"><path d="M12 3v18M5 7.5l14 9M19 7.5l-14 9"/></svg>`,
+  heart: `<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-9.2A3.8 3.8 0 0 1 12 8a3.8 3.8 0 0 1 7 2.8C19 15.6 12 20 12 20z"/></svg>`,
+  wood: `<svg viewBox="0 0 24 24"><ellipse cx="7" cy="12" rx="3" ry="5"/><path d="M7 7h10a3 5 0 0 1 0 10H7"/></svg>`,
+  stone: `<svg viewBox="0 0 24 24"><path d="M4 15l4-8 6-2 6 5-2 8H7z"/></svg>`,
+  pelt: `<svg viewBox="0 0 24 24"><path d="M6 8c2-3 10-3 12 0v9c-2 2-10 2-12 0z"/><path d="M9 8V6M15 8V6"/></svg>`,
+  meat: `<svg viewBox="0 0 24 24"><path d="M7 14c0-4 3-8 8-8 2 3 2 8-1 11-3 2-7 1-7-3z"/><path d="M8 16l-3 4"/></svg>`,
+  cooked: `<svg viewBox="0 0 24 24"><path d="M6 15c0-4 3-8 8-8 2 3 2 8-1 11-3 2-7 1-7-3z"/><path d="M16 5c1 1 1 2 0 3M19 6c1 1 1 2 0 3"/></svg>`,
+  iron: `<svg viewBox="0 0 24 24"><path d="M5 15l3-6h8l3 6-3 4H8z"/></svg>`,
+  hunger: `<svg viewBox="0 0 24 24"><path d="M8 4v8a4 4 0 0 0 8 0V4"/><path d="M12 12v8"/></svg>`,
 };
 
 export class Hud {
@@ -40,10 +48,13 @@ export class Hud {
   render(s: HudSnapshot): void {
     const warmth = this.root.querySelector("#gWarmth") as HTMLElement;
     const fuel = this.root.querySelector("#gFuel") as HTMLElement;
+    const health = this.root.querySelector("#gHealth") as HTMLElement;
     warmth.style.setProperty("--p", `${Math.round(s.warmth)}%`);
     fuel.style.setProperty("--p", `${Math.round((s.fuel / 100) * 100)}%`);
+    health.style.setProperty("--p", `${Math.round(s.health)}%`);
     (this.root.querySelector("#warmthVal") as HTMLElement).textContent = `${Math.round(s.tempF)}°`;
     (this.root.querySelector("#fuelVal") as HTMLElement).textContent = `${s.fuelPips}/${s.fuelMax}`;
+    (this.root.querySelector("#healthVal") as HTMLElement).textContent = `${Math.round(s.health)}`;
 
     const phaseIcon = s.phase === "day" || s.phase === "dawn" ? ICONS.sun : ICONS.moon;
     const phaseName =
@@ -56,10 +67,22 @@ export class Hud {
     else if (s.phase === "night" || s.phase === "dusk") meta = s.nightsUntilStorm <= 0 ? "Storm tonight" : `Storm in ${s.nightsUntilStorm} night${s.nightsUntilStorm === 1 ? "" : "s"}`;
     (this.root.querySelector("#phaseMeta") as HTMLElement).textContent = meta;
 
-    (this.root.querySelector("#inv") as HTMLElement).innerHTML =
-      `<span>Wood ${s.wood}</span><span>Stone ${s.stone}</span><span>Pelts ${s.pelts}</span><span>Meat ${s.rawMeat}</span><span>Cooked ${s.cookedMeat}</span><span>Iron ${s.iron}</span>`;
-    (this.root.querySelector("#vitals") as HTMLElement).textContent =
-      `HP ${Math.round(s.health)}  ·  Hunger ${Math.round(s.hunger)}${s.hasCloak ? "  ·  Fur Cloak" : ""}${s.fireOut ? "  ·  FIRE OUT" : ""}`;
+    (this.root.querySelector("#inv") as HTMLElement).innerHTML = [
+      ["wood", ICONS.wood, s.wood, "Wood"],
+      ["stone", ICONS.stone, s.stone, "Stone"],
+      ["pelt", ICONS.pelt, s.pelts, "Pelts"],
+      ["meat", ICONS.meat, s.rawMeat, "Meat"],
+      ["cooked", ICONS.cooked, s.cookedMeat, "Cooked"],
+      ["iron", ICONS.iron, s.iron, "Iron"],
+    ]
+      .map(
+        ([kind, icon, value, label]) =>
+          `<span class="res ${kind}" title="${label}"><i>${icon}</i><b>${value}</b></span>`,
+      )
+      .join("");
+    const alert = this.root.querySelector("#alert") as HTMLElement;
+    alert.textContent = s.fireOut ? "FIRE OUT" : "";
+    alert.classList.toggle("show", s.fireOut);
 
     const fifth = this.root.querySelector("#btnFifth") as HTMLElement;
     fifth.querySelector(".name")!.textContent = s.fifthLabel;
@@ -136,14 +159,13 @@ export class Hud {
   private template(): string {
     return `
       <div id="playHud">
-        <div class="top-left-stack">
-          <div class="top-left">
-            <div class="gauge" id="gWarmth"><div class="ring"></div><div class="ico">${ICONS.fire}</div><div class="val" id="warmthVal">72°</div></div>
-            <div class="gauge fuel" id="gFuel"><div class="ring"></div><div class="ico">${ICONS.axes}</div><div class="val" id="fuelVal">3/5</div></div>
-          </div>
-          <div class="inv-strip" id="inv"></div>
-          <div class="vitals-mini" id="vitals"></div>
+        <div class="top-left">
+          <div class="gauge" id="gWarmth"><div class="ring"></div><div class="ico">${ICONS.fire}</div><div class="val" id="warmthVal">72°</div></div>
+          <div class="gauge fuel" id="gFuel"><div class="ring"></div><div class="ico">${ICONS.axes}</div><div class="val" id="fuelVal">3/5</div></div>
+          <div class="gauge health" id="gHealth"><div class="ring"></div><div class="ico">${ICONS.heart}</div><div class="val" id="healthVal">100</div></div>
         </div>
+        <div class="inv-strip" id="inv"></div>
+        <div class="alert-pill" id="alert"></div>
         <div class="top-right">
           <div class="day-pill">
             <div class="icon" id="phaseIcon">${ICONS.moon}</div>
@@ -162,7 +184,7 @@ export class Hud {
           <button class="act" id="btnTraps"><div class="circle">${ICONS.traps}</div><div class="name">Traps</div><div class="bind">□ / 4</div></button>
           <button class="act" id="btnFifth"><div class="circle">${ICONS.rest}</div><div class="name">Rest</div><div class="bind">○ / 5</div></button>
         </div>
-        <button class="radial-btn" id="radial">RADIAL MENU</button>
+        <button class="radial-btn" id="radial" hidden>RADIAL MENU</button>
         <div class="stick" id="stick"><div class="knob" id="knob"></div></div>
         <div class="craft-panel" id="craft">
           <button class="craft-item" data-craft="cloak"><div class="ico">🧥</div><div><div class="nm">Fur Cloak</div><div class="cost">3 Pelts · halves cold drain</div></div></button>

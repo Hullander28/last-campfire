@@ -471,7 +471,8 @@ export class Game {
     clearSave();
     this.resetState();
     this.screen = "play";
-    this.toastMsg("Only the campfire stands. Chop pines and raise a camp from wood.");
+    this.toast = "";
+    this.toastT = 0;
   }
 
   private continueRun(): void {
@@ -1854,16 +1855,8 @@ export class Game {
 
   private promptText(): string {
     if (this.craftOpen || this.buildOpen) return "";
-    if (this.nearestTree()) return "Chop — fell the highlighted pine";
-    if (this.nearestRock()) return "Chop — chip stone from the highlighted rock";
-    const touch =
-      this.input.state.usingTouch ||
-      window.matchMedia("(pointer: coarse)").matches ||
-      window.innerWidth <= 720;
-    if (this.placeMode) return touch ? "Tap the snow to place · Campfire cancels" : "Click the snow to place · Campfire cancels";
-    if (dist(this.playerX, this.playerZ, 0, 0) < 4.4) return touch ? "Campfire — stoke or cook" : "E / Campfire — stoke or cook";
-    if (dist(this.playerX, this.playerZ, 31.2, 30.4) < 3.2) return this.bear.alive ? "The Alpha Grizzly guards this sled" : touch ? "Loot supply sled" : "E — loot supply sled";
-    if (dist(this.playerX, this.playerZ, 34, 32) < 14) return "Frozen Lake — Night Exploration";
+    if (this.placeMode) return "Tap snow to place";
+    if (dist(this.playerX, this.playerZ, 31.2, 30.4) < 3.2 && this.bear.alive) return "Grizzly guards the sled";
     return "";
   }
 
