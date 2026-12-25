@@ -1,13 +1,13 @@
 import type { HudSnapshot } from "./types";
 
 const ICONS = {
-  craft: `<svg viewBox="0 0 24 24"><path d="M14.5 3.5l6 6-2.2 2.2-6-6z"/><path d="M12.2 7.8L4 16v4h4l8.2-8.2"/></svg>`,
-  build: `<svg viewBox="0 0 24 24"><path d="M14 4l6 6"/><path d="M4 20l8.5-8.5"/><path d="M13 5l6 6-3 3-6-6z"/><path d="M3 21h7"/></svg>`,
-  fire: `<svg viewBox="0 0 24 24"><path d="M12 3c2 4 6 6 6 11a6 6 0 1 1-12 0c0-3 2-6 4-8 1 2 2 3 2 3 0-2 0-4 0-6z"/></svg>`,
-  traps: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 5v3M12 16v3M5 12h3M16 12h3"/></svg>`,
-  rest: `<svg viewBox="0 0 24 24"><path d="M4 12h16v6H4z"/><path d="M6 12V9h5v3"/><path d="M4 18v2M20 18v2"/></svg>`,
-  bow: `<svg viewBox="0 0 24 24"><path d="M6 4c8 4 8 12 0 16"/><path d="M6 4l12 8L6 20"/><path d="M18 12h3"/></svg>`,
-  chop: `<svg viewBox="0 0 24 24"><path d="M5 20l8-8"/><path d="M12 4l8 8-3.2 3.2L8.8 7.2z"/><path d="M15 3.5l5.5 5.5"/></svg>`,
+  craft: `<svg viewBox="0 0 24 24"><path d="M3.2 15.2h11.2l1.8 3.2H4.6z"/><path d="M6.2 15.2v-2.4h5.2v2.4"/><path d="M14.2 4.2l5.4 5.4-2.1 2.1-5.4-5.4z"/><path d="M13.2 8.4L7.4 14.2l-1.6.4.4-1.6 5.8-5.8z"/></svg>`,
+  build: `<svg viewBox="0 0 24 24"><path d="M4.2 19.6l7.2-7.2 1.8 1.8-7.2 7.2z"/><path d="M12.2 5.2l6.6 6.6-2.4 2.4-6.6-6.6z"/><path d="M14.8 3.4l5.8 5.8-1.8 1.8-5.8-5.8z"/><path d="M3.4 20.6h6.2"/></svg>`,
+  fire: `<svg viewBox="0 0 24 24"><path d="M12 2.6c1.8 3.4 5.6 5.4 5.6 10.2A5.6 5.6 0 1 1 6.4 12.8C6.4 9.2 8.6 6.8 10.2 5c.7 1.6 1.5 2.5 1.8 2.6 0-1.8.1-3.4 0-5z"/><path d="M12 10.2c.8 1.4 2.2 2.2 2.2 4.1a2.2 2.2 0 1 1-4.4 0c0-1.5.9-2.5 1.6-3.3.3.7.6 1.1.6 1.1 0-.7 0-1.3 0-1.9z"/></svg>`,
+  traps: `<svg viewBox="0 0 24 24"><path d="M12 2.4l1.5 3.1 3.3-1.2-.4 3.4 3.4.8-2.4 2.4 2.4 2.4-3.4.8.4 3.4-3.3-1.2L12 21.6l-1.5-3.1-3.3 1.2.4-3.4-3.4-.8 2.4-2.4-2.4-2.4 3.4-.8-.4-3.4 3.3 1.2z"/><circle cx="12" cy="12" r="3.1"/></svg>`,
+  rest: `<svg viewBox="0 0 24 24"><path d="M3.4 12.2h17.2v5.4H3.4z"/><path d="M5.4 12.2V9.2h5.2v3"/><path d="M3.4 17.6v2.2M20.6 17.6v2.2"/></svg>`,
+  bow: `<svg viewBox="0 0 24 24"><path d="M7.2 3.4c7.4 3.6 7.4 13.6 0 17.2"/><path d="M7.2 3.4c-1.4 2.8-1.4 14.4 0 17.2"/><path d="M7.4 12h11.4"/><path d="M16.4 9.6L20.2 12l-3.8 2.4"/></svg>`,
+  chop: `<svg viewBox="0 0 24 24"><path d="M5.2 20.2l8.4-8.4 2 2-8.4 8.4z"/><path d="M12.4 3.6l7.8 7.8-3.4 3.4-7.8-7.8z"/><path d="M16.2 3.2l4.6 4.6-2.2 2.2-4.6-4.6z"/></svg>`,
   axes: `<svg viewBox="0 0 24 24"><path d="M4 20l7-7"/><path d="M10 5l7 7-2.4 2.4L7.6 7.4z"/><path d="M20 20l-7-7"/><path d="M14 5l-7 7 2.4 2.4L16.4 7.4z"/></svg>`,
   sun: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg>`,
   moon: `<svg viewBox="0 0 24 24"><path d="M15 4.2A8 8 0 1 0 19.8 15 6.4 6.4 0 0 1 15 4.2z"/></svg>`,

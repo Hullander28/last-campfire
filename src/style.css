@@ -305,11 +305,11 @@ body {
 }
 
 .act svg {
-  width: 22px;
-  height: 22px;
-  fill: none;
-  stroke: #e8eef4;
-  stroke-width: 1.8;
+  width: 24px;
+  height: 24px;
+  fill: #f4f8fb;
+  stroke: #f4f8fb;
+  stroke-width: 0.7;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -614,8 +614,8 @@ body {
     font-size: 9px;
   }
   .act svg {
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
   }
   .bottom-bar {
     gap: 4px;
@@ -676,12 +676,18 @@ body {
     display: none;
   }
   .act .name {
-    display: none;
+    display: block;
+    font-size: 9px;
+    line-height: 1;
   }
   .act .circle,
   #btnChop .circle {
     width: 40px;
     height: 40px;
+  }
+  .act svg {
+    width: 20px;
+    height: 20px;
   }
   .inv-strip {
     max-width: calc(100vw - 250px);

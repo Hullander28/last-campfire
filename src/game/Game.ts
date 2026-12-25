@@ -159,17 +159,17 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.02;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 190);
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 220);
     this.scene.background = new THREE.Color(0x0c1622);
-    this.scene.fog = new THREE.FogExp2(0xc5d6e4, 0.006);
+    this.scene.fog = new THREE.FogExp2(0xc5d6e4, 0.0046);
 
-    this.hemi = new THREE.HemisphereLight(0xd4e4f0, 0x4a6880, 0.46);
+    this.hemi = new THREE.HemisphereLight(0x5a78a0, 0x8aa0b4, 0.52);
     this.scene.add(this.hemi);
-    this.sun = new THREE.DirectionalLight(0xfff2e4, 1.28);
-    this.sun.position.set(22, 24, 8);
+    this.sun = new THREE.DirectionalLight(0xffd8a8, 1.48);
+    this.sun.position.set(28, 12, 10);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(1024, 1024);
     this.sun.shadow.camera.near = 2;
@@ -196,7 +196,7 @@ export class Game {
     this.scene.add(this.sled);
 
     this.playerVis = makePlayer();
-    this.playerVis.group.scale.setScalar(1.52);
+    this.playerVis.group.scale.setScalar(1.92);
     this.scene.add(this.playerVis.group);
 
     this.bearMesh = makeBear();
@@ -461,7 +461,14 @@ export class Game {
     const pos = new Float32Array(n * 3);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    const mat = new THREE.PointsMaterial({ color: 0xffb050, size: 0.1, transparent: true, opacity: 0.9, depthWrite: false });
+    const mat = new THREE.PointsMaterial({
+      color: 0xffd090,
+      size: 0.24,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
     return new THREE.Points(geo, mat);
   }
 
@@ -1118,8 +1125,10 @@ export class Game {
 
   private updateAmbient(dt: number): void {
     this.titleOrbit += dt * 0.18;
-    const r = 15;
-    this.camera.position.set(Math.cos(this.titleOrbit) * r, 11.2, Math.sin(this.titleOrbit) * r);
+    const r = 26;
+    this.camera.fov = 40;
+    this.camera.updateProjectionMatrix();
+    this.camera.position.set(Math.cos(this.titleOrbit) * r, 18.4, Math.sin(this.titleOrbit) * r);
     this.camera.lookAt(0, 1.0, 0);
     this.cycleT += dt * 0.35;
     this.fuel = 70;
@@ -1386,9 +1395,13 @@ export class Game {
     }
     this.attackCd = Math.max(0, this.attackCd - dt);
     this.swingT = Math.max(0, this.swingT - dt);
-    const bob = Math.hypot(s.moveX, s.moveZ) > 0.1 ? Math.sin(performance.now() * 0.012) * 0.05 : 0;
+    const moving = Math.hypot(s.moveX, s.moveZ) > 0.1;
+    const stride = moving ? Math.sin(performance.now() * 0.012) : 0;
+    const bob = moving ? Math.abs(stride) * 0.045 : 0;
     this.playerVis.group.position.set(this.playerX, bob, this.playerZ);
     this.playerVis.group.rotation.y = this.playerYaw;
+    this.playerVis.legL.rotation.x = stride * 0.55;
+    this.playerVis.legR.rotation.x = -stride * 0.55;
     this.playerVis.axe.visible = this.tool === "axe";
     this.playerVis.bow.visible = this.tool === "bow";
     this.playerVis.torch.visible = this.tool === "torch" && this.torchLit;
@@ -1659,45 +1672,45 @@ export class Game {
   private updateLights(dt: number): void {
     const { phase } = this.phaseInfo();
     const blizzard = this.isBlizzard();
-    let sky = 0x071018;
-    let sunCol = 0x5a74a0;
-    let sunI = 0.08;
-    let hemiI = 0.18;
-    let fogD = 0.03;
-    let hemiSky = 0x3d5270;
-    let hemiGround = 0x101820;
+    let sky = 0x071428;
+    let sunCol = 0x6a88b0;
+    let sunI = 0.14;
+    let hemiI = 0.24;
+    let fogD = 0.026;
+    let hemiSky = 0x3a5278;
+    let hemiGround = 0x0a1424;
     if (phase === "day") {
-      sky = 0xc8d8e6;
-      sunCol = 0xfff4e8;
-      sunI = 1.32;
-      hemiI = 0.42;
-      fogD = 0.0052;
-      hemiSky = 0xd4e4f0;
-      hemiGround = 0x5a788c;
+      sky = 0xe4d8c4;
+      sunCol = 0xffd8a8;
+      sunI = 1.86;
+      hemiI = 0.58;
+      fogD = 0.0042;
+      hemiSky = 0x5a78a0;
+      hemiGround = 0x6e8aaa;
     } else if (phase === "dawn") {
-      sky = 0x8aa4b8;
-      sunCol = 0xffc090;
-      sunI = 0.82;
-      hemiI = 0.28;
-      fogD = 0.014;
-      hemiSky = 0xb4c8d6;
-      hemiGround = 0x3e5464;
+      sky = 0x9ab0c4;
+      sunCol = 0xffe4b8;
+      sunI = 0.92;
+      hemiI = 0.34;
+      fogD = 0.012;
+      hemiSky = 0x6a84a4;
+      hemiGround = 0x4a6478;
     } else if (phase === "dusk") {
-      sky = 0x0e1a2c;
-      sunCol = 0xff7a38;
-      sunI = 0.14;
-      hemiI = 0.12;
-      fogD = 0.022;
-      hemiSky = 0x2c4460;
-      hemiGround = 0x0c1420;
+      sky = 0x102038;
+      sunCol = 0xff8a40;
+      sunI = 0.18;
+      hemiI = 0.16;
+      fogD = 0.02;
+      hemiSky = 0x345070;
+      hemiGround = 0x0c1624;
     } else {
-      sky = 0x030810;
-      sunCol = 0x243858;
-      sunI = 0.028;
-      hemiI = 0.08;
-      fogD = 0.028;
-      hemiSky = 0x142438;
-      hemiGround = 0x050a12;
+      sky = 0x06101c;
+      sunCol = 0x7a96bc;
+      sunI = 0.16;
+      hemiI = 0.26;
+      fogD = 0.024;
+      hemiSky = 0x3d5880;
+      hemiGround = 0x0a1422;
     }
     if (blizzard) {
       sky = 0x0c141c;
@@ -1714,21 +1727,28 @@ export class Game {
     this.hemi.intensity = damp(this.hemi.intensity, hemiI, 2, dt);
     this.hemi.color.lerp(new THREE.Color(hemiSky), 1 - Math.exp(-2 * dt));
     this.hemi.groundColor.lerp(new THREE.Color(hemiGround), 1 - Math.exp(-2 * dt));
-    this.sun.position.set(phase === "day" ? 16 : -10, phase === "night" ? 18 : 26, 12);
+    const lowSun = phase === "day" || phase === "dawn";
+    this.sun.position.set(lowSun ? 26 : -12, phase === "night" ? 16 : lowSun ? 11 : 18, lowSun ? 18 : 8);
 
-    const flicker = 0.85 + Math.sin(performance.now() * 0.02) * 0.12 + Math.random() * 0.06;
+    const flicker = 0.82 + Math.sin(performance.now() * 0.021) * 0.14 + Math.sin(performance.now() * 0.047) * 0.06;
     const strength = this.fuel / 100;
-    const nightBoost = phase === "night" || phase === "dusk" ? 2.15 : 1.28;
-    this.fire.light.intensity = strength * 38 * flicker * (0.95 + this.fireTier * 0.32) * nightBoost;
-    this.fire.light.distance = 12 + this.fireRadius() * 1.25;
-    this.fire.light.color.setHex(0xff8a32);
+    const nightBoost = phase === "night" || phase === "dusk" ? 2.7 : 1.35;
+    this.fire.light.intensity = strength * 42 * flicker * (0.95 + this.fireTier * 0.32) * nightBoost;
+    this.fire.light.distance = 14 + this.fireRadius() * 1.4;
+    this.fire.light.color.setHex(phase === "night" || phase === "dusk" ? 0xff7a28 : 0xff8a32);
     const glowMat = this.fire.glow.material as THREE.MeshBasicMaterial;
-    glowMat.opacity = this.fuel > 1 ? 0.18 + strength * 0.2 * flicker : 0.02;
-    this.fire.glow.scale.setScalar(0.95 + this.fireRadius() * 0.04);
+    const nightGlow = phase === "night" || phase === "dusk" ? 1.35 : 1;
+    glowMat.opacity = this.fuel > 1 ? (0.2 + strength * 0.22 * flicker) * nightGlow : 0.02;
+    this.fire.glow.scale.setScalar(1.05 + this.fireRadius() * 0.05);
+    const t = performance.now() * 0.001;
     this.fire.flames.forEach((f, i) => {
       f.visible = this.fuel > 1;
-      f.scale.setScalar((0.7 + strength * 0.6) * (0.9 + Math.sin(performance.now() * 0.015 + i) * 0.12));
-      f.rotation.y += dt * (2 + i);
+      const lick = 0.86 + Math.sin(t * (7.2 + i * 0.7) + i) * 0.16 + Math.sin(t * 13 + i * 1.7) * 0.06;
+      const base = (0.92 + strength * 0.7) * lick;
+      f.scale.set(1.18 * base * (0.92 + (i % 3) * 0.04), 1.18 * base * (0.95 + Math.sin(t * 9 + i) * 0.12), 1.18 * base);
+      f.rotation.y += dt * (1.4 + i * 0.35);
+      f.rotation.z = (f.userData.baseLean as number) + Math.sin(t * 6 + i) * 0.12;
+      f.position.y = (f.userData.baseY as number) + Math.sin(t * 8 + i * 0.8) * 0.05;
     });
     this.playerVis.torchLight.intensity = this.tool === "torch" && this.torchLit ? 2.6 * flicker : 0;
   }
@@ -1755,10 +1775,10 @@ export class Game {
       let y = sp.getY(i) + dt * (1.4 + Math.random());
       let x = sp.getX(i) + (Math.random() - 0.5) * dt;
       let z = sp.getZ(i) + (Math.random() - 0.5) * dt;
-      if (y > 2.4 || this.fuel < 2) {
-        x = (Math.random() - 0.5) * 0.5;
-        y = 0.4;
-        z = (Math.random() - 0.5) * 0.5;
+      if (y > 3.1 || this.fuel < 2) {
+        x = (Math.random() - 0.5) * 0.55;
+        y = 0.45;
+        z = (Math.random() - 0.5) * 0.55;
       }
       sp.setXYZ(i, x, y, z);
     }
@@ -1766,9 +1786,16 @@ export class Game {
   }
 
   private updateCamera(dt: number): void {
-    const portrait = this.camera.aspect < 0.8;
-    const distCam = portrait ? 13.8 : 13.2;
-    const height = portrait ? 10.2 : 9.6;
+    const aspect = this.camera.aspect;
+    const portrait = aspect < 0.85;
+    const landscapePhone = !portrait && window.innerHeight <= 430;
+    const fov = portrait ? 52 : landscapePhone ? 42 : 40;
+    if (Math.abs(this.camera.fov - fov) > 0.05) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
+    const distCam = portrait ? 25.6 : landscapePhone ? 23.2 : 22.4;
+    const height = portrait ? 18.6 : landscapePhone ? 16.8 : 16.3;
     this.camTarget.set(this.playerX, 0, this.playerZ);
     const desired = new THREE.Vector3(this.playerX + distCam * 0.7, height, this.playerZ + distCam * 0.7);
     this.camera.position.lerp(desired, 1 - Math.exp(-4 * dt));
@@ -1777,7 +1804,7 @@ export class Game {
       this.camera.position.y += (Math.random() - 0.5) * this.shake;
       this.shake = Math.max(0, this.shake - dt * 1.4);
     }
-    this.camera.lookAt(this.camTarget.x, 0.85, this.camTarget.z);
+    this.camera.lookAt(this.camTarget.x, 0.7, this.camTarget.z);
   }
 
   private updateVisuals(dt: number): void {
