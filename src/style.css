@@ -1,7 +1,7 @@
 :root {
   color-scheme: dark;
-  --glass: rgba(10, 16, 24, 0.72);
-  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass: rgba(8, 14, 22, 0.78);
+  --glass-border: rgba(214, 230, 242, 0.16);
   --gold: #ff9a3a;
   --ice: #d7e4ee;
   --text: #f2f6fa;
@@ -52,15 +52,16 @@ body {
 }
 
 .gauge {
-  width: 74px;
-  height: 74px;
+  width: 82px;
+  height: 82px;
   border-radius: 50%;
-  background: radial-gradient(circle at 50% 40%, #1a2430, #0c1218);
-  border: 3px solid #2a3644;
+  background: radial-gradient(circle at 50% 36%, #243140, #0a1016 74%);
+  border: 3px solid #3a4c5e;
   display: grid;
   place-items: center;
   position: relative;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(14px);
 }
 
 .gauge .ring {
@@ -76,11 +77,35 @@ body {
   background: conic-gradient(#7eb6ff var(--p), transparent 0);
 }
 
+.gauge .ico {
+  position: absolute;
+  top: 11px;
+  width: 16px;
+  height: 16px;
+  z-index: 1;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+
+.gauge .ico svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: #ffb15a;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.gauge.fuel .ico svg {
+  stroke: #9ec8ff;
+}
+
 .gauge .val {
   font-weight: 700;
   font-size: 18px;
   letter-spacing: 0.02em;
   z-index: 1;
+  margin-top: 10px;
 }
 
 .gauge .sub {
@@ -121,8 +146,8 @@ body {
   border: 1px solid var(--glass-border);
   border-radius: 999px;
   padding: 8px 14px 8px 10px;
-  backdrop-filter: blur(12px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
 }
 
 .day-pill .icon {
@@ -133,6 +158,16 @@ body {
   place-items: center;
   background: #1a2430;
   font-size: 14px;
+}
+
+.day-pill .icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: #e8eef4;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .day-pill .label {
@@ -198,19 +233,27 @@ body {
 }
 
 .act .circle {
-  width: 64px;
-  height: 64px;
+  width: 68px;
+  height: 68px;
   border-radius: 50%;
-  background: radial-gradient(circle at 50% 35%, #2a3340, #141a22);
-  border: 2px solid #3a4654;
+  background: radial-gradient(circle at 50% 30%, #314052, #10161e 76%);
+  border: 2px solid #4a5c6e;
   display: grid;
   place-items: center;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 10px 22px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(12px);
 }
 
 .act.hot .circle {
   border-color: var(--gold);
   box-shadow: 0 0 0 3px rgba(255, 154, 58, 0.25), 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+#btnChop .circle {
+  width: 78px;
+  height: 78px;
+  border-color: #c9843a;
+  box-shadow: 0 0 0 2px rgba(255, 154, 58, 0.18), 0 10px 22px rgba(0, 0, 0, 0.46);
 }
 
 .act .name {
@@ -288,15 +331,16 @@ body {
   position: absolute;
   top: 78px;
   right: max(12px, env(safe-area-inset-right));
-  width: min(230px, 46vw);
-  background: rgba(8, 12, 18, 0.78);
-  border: 1px solid var(--glass-border);
-  border-radius: 16px;
+  width: min(260px, 50vw);
+  background: rgba(8, 12, 18, 0.86);
+  border: 1px solid rgba(214, 230, 242, 0.2);
+  border-radius: 18px;
   padding: 10px;
-  backdrop-filter: blur(16px);
+  backdrop-filter: blur(20px);
   display: none;
   max-height: calc(100% - 200px);
   overflow: auto;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.38);
 }
 
 .craft-panel.open {
@@ -472,12 +516,21 @@ body {
   .gauge .val {
     font-size: 15px;
   }
+  .gauge .ico {
+    top: 8px;
+    font-size: 11px;
+  }
   .act {
     width: 50px;
   }
   .act .circle {
-    width: 46px;
-    height: 46px;
+    width: 48px;
+    height: 48px;
+  }
+  #btnChop .circle {
+    width: 58px;
+    height: 58px;
+    border-color: #c9843a;
   }
   .act .name {
     font-size: 10px;
@@ -487,7 +540,7 @@ body {
   }
   .bottom-bar {
     gap: 4px;
-    left: 64%;
+    left: 58%;
     bottom: max(14px, env(safe-area-inset-bottom));
   }
   .stick {

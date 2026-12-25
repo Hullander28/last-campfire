@@ -8,21 +8,25 @@ import {
   makeBear,
   makeCabin,
   makeCampfire,
-  makeChoppedLog,
   makeDeer,
+  makeChip,
   makeDryingRack,
+  makeFloorTile,
+  makeGate,
   makeGround,
   makeLakeCracks,
   makeLantern,
-  makeLogPile,
   makePickup,
   makePalisade,
   makePine,
   makePlayer,
   makeRock,
   makeSled,
+  makeSmokePuff,
+  makeSnowdrift,
   makeStump,
   makeTrap,
+  makeTreeHighlight,
   makeWolf,
   makeWorkbench,
 } from "./meshes";
@@ -34,6 +38,8 @@ import type {
   Phase,
   Pickup,
   PlaceMode,
+  PropState,
+  FloorState,
   SaveData,
   Screen,
   Tool,
@@ -63,7 +69,21 @@ export class Game {
   private hemi: THREE.HemisphereLight;
   private fire: ReturnType<typeof makeCampfire>;
   private playerVis: ReturnType<typeof makePlayer>;
-  private cabinGroup: THREE.Group;
+  private cabinGroup: THREE.Group | null = null;
+  private cabinX = -5.6;
+  private cabinZ = -4.8;
+  private highlight: THREE.Mesh;
+  private chips: { mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number }[] = [];
+  private falling: { mesh: THREE.Group; t: number; tree: TreeState }[] = [];
+  private smoke: { mesh: THREE.Mesh; life: number }[] = [];
+  private floors: FloorState[] = [];
+  private floorMeshes = new Map<number, THREE.Group>();
+  private props: PropState[] = [];
+  private propMeshes = new Map<number, THREE.Group>();
+  private buildOpen = false;
+  private stone = 0;
+  private chopHold = 0;
+  private chopHeld = false;
   private snow: THREE.Points;
   private sparks: THREE.Points;
   private raycaster = new THREE.Raycaster();
@@ -81,22 +101,22 @@ export class Game {
   private fireTier = 1;
   private health = 100;
   private hunger = 82;
-  private wood = 12;
+  private wood = 0;
   private pelts = 0;
   private rawMeat = 0;
-  private cookedMeat = 1;
+  private cookedMeat = 0;
   private iron = 0;
   private hasCloak = false;
   private hasRecurve = false;
   private hasReinforcedAxe = false;
   private hasTorch = false;
   private torchLit = false;
-  private cabinLevel = 1;
+  private cabinLevel = 0;
   private tool: Tool = "axe";
   private placeMode: PlaceMode = null;
   private craftOpen = false;
-  private playerX = 1.1;
-  private playerZ = 1.8;
+  private playerX = 0.8;
+  private playerZ = 3.4;
   private playerYaw = 0;
   private attackCd = 0;
   private swingT = 0;
@@ -135,20 +155,20 @@ export class Game {
   constructor(canvas: HTMLCanvasElement, hudRoot: HTMLElement) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 180);
-    this.scene.background = new THREE.Color(0x15202c);
-    this.scene.fog = new THREE.FogExp2(0xc5d6e4, 0.008);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 190);
+    this.scene.background = new THREE.Color(0x0c1622);
+    this.scene.fog = new THREE.FogExp2(0xc5d6e4, 0.006);
 
-    this.hemi = new THREE.HemisphereLight(0xb9cfe0, 0x5a6a78, 0.58);
+    this.hemi = new THREE.HemisphereLight(0xd4e4f0, 0x4a6880, 0.46);
     this.scene.add(this.hemi);
-    this.sun = new THREE.DirectionalLight(0xffe2b8, 1.35);
+    this.sun = new THREE.DirectionalLight(0xfff2e4, 1.28);
     this.sun.position.set(22, 24, 8);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(1024, 1024);
@@ -166,26 +186,9 @@ export class Game {
     this.fire = makeCampfire();
     this.scene.add(this.fire.group);
 
-    this.cabinGroup = makeCabin(1);
-    this.cabinGroup.position.set(-5.6, 0, -4.8);
-    this.cabinGroup.rotation.y = 0.4;
-    this.scene.add(this.cabinGroup);
-
-    const logs = makeLogPile();
-    logs.position.set(3.4, 0, -1.6);
-    this.scene.add(logs);
-    const bench = makeWorkbench();
-    bench.position.set(-2.2, 0, -6.4);
-    this.scene.add(bench);
-    const rack = makeDryingRack();
-    rack.position.set(-7.4, 0, -2.2);
-    this.scene.add(rack);
-    const stump = makeStump();
-    stump.position.set(1.6, 0, 1.2);
-    this.scene.add(stump);
-    const axeBlock = makeChoppedLog();
-    axeBlock.position.set(1.6, 0.28, 1.2);
-    this.scene.add(axeBlock);
+    this.highlight = makeTreeHighlight();
+    this.highlight.visible = false;
+    this.scene.add(this.highlight);
 
     this.sled = makeSled();
     this.sled.position.set(31.2, 0, 30.4);
@@ -193,10 +196,11 @@ export class Game {
     this.scene.add(this.sled);
 
     this.playerVis = makePlayer();
-    this.playerVis.group.scale.setScalar(1.35);
+    this.playerVis.group.scale.setScalar(1.52);
     this.scene.add(this.playerVis.group);
 
     this.bearMesh = makeBear();
+    this.bearMesh.scale.setScalar(1.28);
     this.scene.add(this.bearMesh);
 
     this.snow = this.makeSnow();
@@ -206,8 +210,9 @@ export class Game {
 
     this.buildWorld();
     this.spawnCampTrees();
-    this.spawnStarterPalisade();
     this.spawnDeer();
+    const boot = new URLSearchParams(location.search);
+    if (boot.get("night") === "1") this.cycleT = DAY + DUSK + 6;
 
     this.input = new Input(canvas);
     this.hud = new Hud(hudRoot);
@@ -227,7 +232,11 @@ export class Game {
       this.audio.click();
     };
     this.hud.onAction = (name) => this.onHudAction(name);
+    this.hud.onChopHold = (held) => {
+      this.chopHeld = held;
+    };
     this.hud.onCraft = (id) => this.craft(id);
+    this.hud.onBuild = (id) => this.chooseBuild(id);
 
     window.addEventListener("resize", this.onResize);
     this.onResize();
@@ -267,20 +276,36 @@ export class Game {
         const lake = Math.hypot(x - 34, z - 32);
         const camp = Math.hypot(x, z);
         const creek = Math.abs(z - Math.sin(x * 0.08) * 6 - 10);
-        if (camp > 13 && lake > 16 && creek > 3.2) break;
+        if (camp > 15 && lake > 16 && creek > 3.2) break;
       }
       const tree: TreeState = {
         id: this.id(),
         x,
         z,
-        hp: 4,
-        maxHp: 4,
+        hp: 3,
+        maxHp: 3,
         felled: false,
-        scale: rng.range(1.05, 1.55),
+        scale: rng.range(1.22, 1.72),
         rot: rng.range(0, Math.PI * 2),
       };
       this.trees.push(tree);
       this.addTreeMesh(tree);
+    }
+    const campRocks: [number, number, number][] = [
+      [-4.2, 5.6, 1.18],
+      [5.4, -4.2, 1.22],
+      [-6.6, 2.8, 1.15],
+      [6.2, -3.4, 1.2],
+      [-8.8, -7.6, 0.98],
+      [9.4, 4.6, 1.12],
+      [-10.4, 6.8, 1.05],
+    ];
+    for (const [x, z, scale] of campRocks) {
+      const rock = makeRock(scale);
+      rock.position.set(x, 0, z);
+      rock.rotation.y = x * 0.3;
+      this.scene.add(rock);
+      this.rocks.push({ x, z, r: 0.7 * scale });
     }
     for (let i = 0; i < 16; i++) {
       const x = rng.range(-48, 48);
@@ -292,6 +317,31 @@ export class Game {
       rock.rotation.y = rng.range(0, 6);
       this.scene.add(rock);
       this.rocks.push({ x, z, r: 0.7 * scale });
+    }
+    for (let i = 0; i < 42; i++) {
+      const x = rng.range(-46, 46);
+      const z = rng.range(-46, 46);
+      if (Math.hypot(x, z) < 6.4) continue;
+      const drift = makeSnowdrift(rng.range(0.75, 1.85));
+      drift.position.set(x, 0, z);
+      drift.rotation.y = rng.range(0, 6);
+      this.scene.add(drift);
+    }
+    const campDrifts: [number, number, number][] = [
+      [-7.2, 5.4, 1.28],
+      [7.4, 5.6, 1.18],
+      [-6.4, -6.2, 1.32],
+      [6.8, -6.6, 1.22],
+      [-12.2, 1.4, 1.48],
+      [12.4, -1.6, 1.38],
+      [-3.6, -8.4, 1.1],
+      [4.2, 8.8, 1.16],
+    ];
+    for (const [x, z, scale] of campDrifts) {
+      const drift = makeSnowdrift(scale);
+      drift.position.set(x, 0, z);
+      drift.rotation.y = x * 0.2;
+      this.scene.add(drift);
     }
   }
 
@@ -307,22 +357,28 @@ export class Game {
 
   private spawnCampTrees(): void {
     const spots: [number, number, number][] = [
-      [-14, 8, 1.3],
-      [13, 9, 1.2],
-      [-12, -12, 1.4],
-      [11, -13, 1.25],
-      [-16, -2, 1.15],
-      [15, 2, 1.35],
-      [4, 14, 1.2],
-      [-6, 15, 1.3],
+      [-7.6, 5.4, 1.3],
+      [8.8, -5.6, 1.26],
+      [-8.4, 6.8, 1.32],
+      [-9.6, -8.4, 1.4],
+      [9.8, -9.2, 1.28],
+      [-14.2, 8.2, 1.36],
+      [-12.6, -12.4, 1.44],
+      [12.2, -13.4, 1.3],
+      [-16.4, -2.2, 1.22],
+      [15.6, -2.8, 1.38],
+      [-6.8, 15.4, 1.34],
+      [4.8, -16.2, 1.26],
+      [-15.8, 12.6, 1.3],
+      [13.8, 12.2, 1.24],
     ];
     for (const [x, z, scale] of spots) {
       const tree: TreeState = {
         id: this.id(),
         x,
         z,
-        hp: 4,
-        maxHp: 4,
+        hp: 3,
+        maxHp: 3,
         felled: false,
         scale,
         rot: x * 0.2,
@@ -330,24 +386,24 @@ export class Game {
       this.trees.push(tree);
       this.addTreeMesh(tree);
     }
-  }
-
-  private spawnStarterPalisade(): void {
-    const n = 14;
-    for (let i = 0; i < n; i++) {
-      if (i === 3 || i === 4) continue;
-      const a = (i / n) * Math.PI * 2 - Math.PI / 2;
-      const x = Math.cos(a) * 8.6;
-      const z = Math.sin(a) * 8.6;
-      this.addWall({
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + 0.18;
+      const r = 17.4 + (i % 3) * 1.3;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      if (Math.hypot(x - 34, z - 32) < 16) continue;
+      const tree: TreeState = {
         id: this.id(),
         x,
         z,
-        yaw: a + Math.PI / 2,
-        hp: 22,
-        maxHp: 22,
-        reinforced: false,
-      });
+        hp: 3,
+        maxHp: 3,
+        felled: false,
+        scale: 1.32 + (i % 4) * 0.1,
+        rot: a,
+      };
+      this.trees.push(tree);
+      this.addTreeMesh(tree);
     }
   }
 
@@ -379,6 +435,7 @@ export class Game {
       };
       this.deer.push(d);
       const mesh = makeDeer();
+      mesh.scale.setScalar(1.18);
       mesh.position.set(d.x, 0, d.z);
       this.scene.add(mesh);
       this.deerMeshes.set(d.id, mesh);
@@ -386,7 +443,7 @@ export class Game {
   }
 
   private makeSnow(): THREE.Points {
-    const n = 700;
+    const n = 900;
     const pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
       pos[i * 3] = (Math.random() - 0.5) * 70;
@@ -400,7 +457,7 @@ export class Game {
   }
 
   private makeSparks(): THREE.Points {
-    const n = 40;
+    const n = 64;
     const pos = new Float32Array(n * 3);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
@@ -414,7 +471,7 @@ export class Game {
     clearSave();
     this.resetState();
     this.screen = "play";
-    this.toastMsg("Day breaks over the timberline. Keep the fire fed.");
+    this.toastMsg("Only the campfire stands. Chop pines and raise a camp from wood.");
   }
 
   private continueRun(): void {
@@ -429,28 +486,33 @@ export class Game {
 
   private resetState(): void {
     this.day = 1;
-    this.cycleT = 8;
+    this.cycleT = new URLSearchParams(location.search).get("night") === "1" ? DAY + DUSK + 6 : 8;
     this.warmth = 78;
     this.fuel = 62;
     this.fireTier = 1;
     this.health = 100;
     this.hunger = 82;
-    this.wood = 12;
+    this.wood = 0;
+    this.stone = 0;
     this.pelts = 0;
     this.rawMeat = 0;
-    this.cookedMeat = 1;
+    this.cookedMeat = 0;
     this.iron = 0;
     this.hasCloak = false;
     this.hasRecurve = false;
     this.hasReinforcedAxe = false;
     this.hasTorch = false;
     this.torchLit = false;
-    this.cabinLevel = 1;
+    this.cabinLevel = 0;
+    this.cabinX = -5.6;
+    this.cabinZ = -4.8;
     this.tool = "axe";
     this.placeMode = null;
     this.craftOpen = false;
-    this.playerX = 1.1;
-    this.playerZ = 1.8;
+    this.buildOpen = false;
+    this.playerX = 0.8;
+    this.playerZ = 3.4;
+    this.playerYaw = Math.PI * 0.25;
     this.health = 100;
     this.sledLooted = false;
     this.bear = { x: 34, z: 33.5, yaw: 0, hp: 220, alive: true, attackCd: 0 };
@@ -459,7 +521,6 @@ export class Game {
     this.treesChopped = 0;
     this.nightSpawned = false;
     this.clearActors();
-    this.spawnStarterPalisade();
     for (const t of this.trees) {
       t.hp = t.maxHp;
       t.felled = false;
@@ -471,6 +532,8 @@ export class Game {
   }
 
   private clearActors(): void {
+    for (const f of this.floors) this.scene.remove(this.floorMeshes.get(f.id)!);
+    for (const p of this.props) this.scene.remove(this.propMeshes.get(p.id)!);
     for (const w of this.walls) this.scene.remove(this.wallMeshes.get(w.id)!);
     for (const t of this.traps) this.scene.remove(this.trapMeshes.get(t.id)!);
     for (const l of this.lanterns) this.scene.remove(this.lanternMeshes.get(l.id)!.group);
@@ -479,9 +542,13 @@ export class Game {
       const m = this.wolfMeshes.get(w.id);
       if (m) this.scene.remove(m);
     }
+    this.floors = [];
+    this.props = [];
     this.walls = [];
     this.traps = [];
     this.lanterns = [];
+    this.floorMeshes.clear();
+    this.propMeshes.clear();
     this.pickups = [];
     this.wolves = [];
     this.wallMeshes.clear();
@@ -505,11 +572,14 @@ export class Game {
     this.rawMeat = s.rawMeat;
     this.cookedMeat = s.cookedMeat;
     this.iron = s.iron;
+    this.stone = s.stone ?? 0;
     this.hasCloak = s.hasCloak;
     this.hasRecurve = s.hasRecurve;
     this.hasReinforcedAxe = s.hasReinforcedAxe;
     this.hasTorch = s.hasTorch;
     this.cabinLevel = s.cabinLevel;
+    this.cabinX = s.cabinX ?? -5.6;
+    this.cabinZ = s.cabinZ ?? -4.8;
     this.playerX = s.playerX;
     this.playerZ = s.playerZ;
     this.sledLooted = s.sledLooted;
@@ -526,6 +596,8 @@ export class Game {
     for (const w of s.walls) this.addWall(w);
     for (const t of s.traps) this.addTrap(t);
     for (const l of s.lanterns) this.addLantern(l);
+    for (const f of s.floors ?? []) this.addFloor(f);
+    for (const p of s.props ?? []) this.addProp(p);
     this.rebuildCabin();
     this.spawnDeer();
     this.nextId = 5000;
@@ -533,7 +605,7 @@ export class Game {
 
   private snapshot(): SaveData {
     return {
-      version: 1,
+      version: 2,
       day: this.day,
       cycleT: this.cycleT,
       warmth: this.warmth,
@@ -546,17 +618,22 @@ export class Game {
       rawMeat: this.rawMeat,
       cookedMeat: this.cookedMeat,
       iron: this.iron,
+      stone: this.stone,
       hasCloak: this.hasCloak,
       hasRecurve: this.hasRecurve,
       hasReinforcedAxe: this.hasReinforcedAxe,
       hasTorch: this.hasTorch,
       cabinLevel: this.cabinLevel,
+      cabinX: this.cabinX,
+      cabinZ: this.cabinZ,
       playerX: this.playerX,
       playerZ: this.playerZ,
       trees: this.trees,
       walls: this.walls,
       traps: this.traps,
       lanterns: this.lanterns,
+      floors: this.floors,
+      props: this.props,
       sledLooted: this.sledLooted,
       bearDead: !this.bear.alive,
       wolvesKilled: this.wolvesKilled,
@@ -567,28 +644,76 @@ export class Game {
   }
 
   private rebuildCabin(): void {
-    this.scene.remove(this.cabinGroup);
+    if (this.cabinGroup) this.scene.remove(this.cabinGroup);
+    this.cabinGroup = null;
+    if (this.cabinLevel <= 0) return;
     this.cabinGroup = makeCabin(this.cabinLevel);
-    this.cabinGroup.position.set(-5.6, 0, -4.8);
+    this.cabinGroup.position.set(this.cabinX, 0, this.cabinZ);
     this.cabinGroup.rotation.y = 0.4;
     this.scene.add(this.cabinGroup);
   }
 
-  private onHudAction(name: "craft" | "build" | "campfire" | "traps" | "fifth"): void {
+  private onHudAction(name: "craft" | "build" | "campfire" | "traps" | "fifth" | "chop"): void {
     void this.audio.unlock();
     this.audio.click();
     if (this.screen !== "play") return;
-    if (name === "craft") this.craftOpen = !this.craftOpen;
+    if (name === "craft") {
+      this.craftOpen = !this.craftOpen;
+      this.buildOpen = false;
+    }
     if (name === "build") {
-      this.placeMode = this.placeMode === "wall" ? "lantern" : this.placeMode === "lantern" ? null : "wall";
-      this.toastMsg(this.placeMode === "wall" ? "Tap the snow to raise a palisade." : this.placeMode === "lantern" ? "Tap to plant a lantern post." : "Build cancelled.");
+      this.buildOpen = !this.buildOpen;
+      this.craftOpen = false;
+      if (!this.buildOpen) this.placeMode = null;
     }
     if (name === "traps") {
       this.placeMode = this.placeMode === "trap" ? null : "trap";
+      this.buildOpen = false;
       this.toastMsg(this.placeMode ? "Tap to set a wolf trap." : "Trap placing cancelled.");
     }
     if (name === "campfire") this.interact();
     if (name === "fifth") this.fifthAction();
+    if (name === "chop") this.chopNearest();
+  }
+
+  private chooseBuild(id: string): void {
+    this.audio.click();
+    if (id === "upgrade") {
+      if (this.cabinLevel < 1) return this.toastMsg("Build the log cabin first.");
+      if (this.cabinLevel > 1) return this.toastMsg("Cabin already upgraded.");
+      if (this.wood < 8 || this.pelts < 3) return this.toastMsg("Need 8 wood and 3 pelts.");
+      this.wood -= 8;
+      this.pelts -= 3;
+      this.cabinLevel = 2;
+      this.rebuildCabin();
+      this.toastMsg("Cabin upgraded. Warmth and rest improved.");
+      return;
+    }
+    if (id === "fire") {
+      if (this.wood < 4 || this.stone < 2) return this.toastMsg("Need 4 wood and 2 stone.");
+      if (this.fireTier >= 3) return this.toastMsg("Campfire is already fully upgraded.");
+      this.wood -= 4;
+      this.stone -= 2;
+      this.fireTier += 1;
+      this.fuel = clamp(this.fuel + 20, 0, 100);
+      this.toastMsg(`Campfire upgraded to tier ${this.fireTier}.`);
+      return;
+    }
+    const modes: Record<string, PlaceMode> = {
+      floor: "floor",
+      cabin: "cabin",
+      wall: "wall",
+      gate: "gate",
+      lantern: "lantern",
+      workbench: "workbench",
+      rack: "rack",
+      trap: "trap",
+    };
+    const mode = modes[id];
+    if (!mode) return;
+    this.placeMode = mode;
+    this.buildOpen = false;
+    this.toastMsg("Tap the snow to place it.");
   }
 
   private fifthAction(): void {
@@ -602,7 +727,7 @@ export class Game {
   }
 
   private tryRest(): void {
-    const nearCabin = dist(this.playerX, this.playerZ, -5.6, -4.8) < 4.2;
+    const nearCabin = this.cabinLevel > 0 && dist(this.playerX, this.playerZ, this.cabinX, this.cabinZ) < 4.2;
     const nearFire = dist(this.playerX, this.playerZ, 0, 0) < 4;
     if (!nearCabin && !nearFire) {
       this.toastMsg("Rest by the cabin or campfire.");
@@ -667,14 +792,6 @@ export class Game {
       this.iron -= 1;
       this.hasReinforcedAxe = true;
       this.toastMsg("Reinforced axe ready.");
-    } else if (id === "cabin") {
-      if (this.cabinLevel > 1) return this.toastMsg("Cabin already upgraded.");
-      if (this.wood < 8 || this.pelts < 3) return this.toastMsg("Need 8 wood and 3 pelts.");
-      this.wood -= 8;
-      this.pelts -= 3;
-      this.cabinLevel = 2;
-      this.rebuildCabin();
-      this.toastMsg("Cabin upgraded. Warmth and rest improved.");
     } else if (id === "cook") {
       this.cookMeat();
     } else if (id === "eat") {
@@ -754,12 +871,11 @@ export class Game {
   private tryPlace(x: number, z: number): void {
     if (!this.placeMode) return;
     if (Math.hypot(x, z) > MAP - 2) return;
+    const yaw = Math.atan2(this.playerX - x, this.playerZ - z);
     if (this.placeMode === "wall") {
-      const cost = 3;
-      if (this.wood < cost) return this.toastMsg("Need 3 wood for a wall.");
-      this.wood -= cost;
-      const yaw = Math.atan2(x, z) + Math.PI / 2;
-      this.addWall({ id: this.id(), x, z, yaw, hp: 28, maxHp: 28, reinforced: true });
+      if (this.wood < 3) return this.toastMsg("Need 3 wood for a wall.");
+      this.wood -= 3;
+      this.addWall({ id: this.id(), x, z, yaw: Math.atan2(x, z) + Math.PI / 2, hp: 28, maxHp: 28, reinforced: true });
       this.audio.chop();
       this.toastMsg("Palisade raised.");
     } else if (this.placeMode === "trap") {
@@ -767,13 +883,47 @@ export class Game {
       this.wood -= 2;
       this.pelts -= 1;
       this.addTrap({ id: this.id(), x, z, armed: true, snapT: 0 });
-      this.toastMsg("Wolf trap set.");
+      this.toastMsg("Bear trap set.");
     } else if (this.placeMode === "lantern") {
       if (this.wood < 2 || this.pelts < 1) return this.toastMsg("Need 2 wood and 1 pelt.");
       this.wood -= 2;
       this.pelts -= 1;
       this.addLantern({ id: this.id(), x, z });
       this.toastMsg("Lantern post lit.");
+    } else if (this.placeMode === "floor") {
+      if (this.wood < 2) return this.toastMsg("Need 2 wood for flooring.");
+      const gx = Math.round(x / 2.05) * 2.05;
+      const gz = Math.round(z / 2.05) * 2.05;
+      if (this.floors.some((f) => dist(f.x, f.z, gx, gz) < 0.4)) return this.toastMsg("Flooring already laid there.");
+      this.wood -= 2;
+      this.addFloor({ id: this.id(), x: gx, z: gz });
+      this.toastMsg("Wood flooring laid.");
+    } else if (this.placeMode === "cabin") {
+      if (this.cabinLevel > 0) return this.toastMsg("The cabin is already built.");
+      if (this.wood < 10 || this.stone < 2) return this.toastMsg("Need 10 wood and 2 stone.");
+      this.wood -= 10;
+      this.stone -= 2;
+      this.cabinX = x;
+      this.cabinZ = z;
+      this.cabinLevel = 1;
+      this.rebuildCabin();
+      this.toastMsg("Log cabin raised. Windows glow against the cold.");
+    } else if (this.placeMode === "gate") {
+      if (this.wood < 4) return this.toastMsg("Need 4 wood for a gate.");
+      this.wood -= 4;
+      this.addProp({ id: this.id(), kind: "gate", x, z, yaw, hp: 24 });
+      this.toastMsg("Gate set in the snow.");
+    } else if (this.placeMode === "workbench") {
+      if (this.wood < 4) return this.toastMsg("Need 4 wood for a workbench.");
+      this.wood -= 4;
+      this.addProp({ id: this.id(), kind: "workbench", x, z, yaw, hp: 20 });
+      this.toastMsg("Workbench built.");
+    } else if (this.placeMode === "rack") {
+      if (this.wood < 3 || this.pelts < 1) return this.toastMsg("Need 3 wood and 1 pelt.");
+      this.wood -= 3;
+      this.pelts -= 1;
+      this.addProp({ id: this.id(), kind: "rack", x, z, yaw, hp: 16 });
+      this.toastMsg("Pelt rack raised.");
     }
   }
 
@@ -800,6 +950,131 @@ export class Game {
     vis.group.position.set(l.x, 0, l.z);
     this.scene.add(vis.group);
     this.lanternMeshes.set(l.id, vis);
+  }
+
+  private addFloor(f: FloorState): void {
+    this.floors.push(f);
+    const mesh = makeFloorTile();
+    mesh.position.set(f.x, 0.02, f.z);
+    this.scene.add(mesh);
+    this.floorMeshes.set(f.id, mesh);
+  }
+
+  private addProp(p: PropState): void {
+    this.props.push(p);
+    const mesh = p.kind === "gate" ? makeGate() : p.kind === "workbench" ? makeWorkbench() : makeDryingRack();
+    mesh.position.set(p.x, 0, p.z);
+    mesh.rotation.y = p.yaw;
+    this.scene.add(mesh);
+    this.propMeshes.set(p.id, mesh);
+  }
+
+  private nearestRock(): { x: number; z: number; r: number } | null {
+    let best: { x: number; z: number; r: number } | null = null;
+    let bestD = 4.2;
+    for (const r of this.rocks) {
+      const d = dist(this.playerX, this.playerZ, r.x, r.z);
+      if (d < bestD) {
+        bestD = d;
+        best = r;
+      }
+    }
+    return best;
+  }
+
+  private nearestTree(): TreeState | null {
+    let best: TreeState | null = null;
+    let bestD = 7.0;
+    for (const t of this.trees) {
+      if (t.felled) continue;
+      const d = dist(this.playerX, this.playerZ, t.x, t.z);
+      if (d < bestD) {
+        bestD = d;
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  private chopNearest(): void {
+    if (this.attackCd > 0) return;
+    const tree = this.nearestTree();
+    if (tree) {
+      this.playerYaw = Math.atan2(tree.x - this.playerX, tree.z - this.playerZ);
+      this.tool = "axe";
+      this.hitTree(tree);
+      return;
+    }
+    const rock = this.nearestRock();
+    if (rock) {
+      this.playerYaw = Math.atan2(rock.x - this.playerX, rock.z - this.playerZ);
+      this.tool = "axe";
+      this.swingT = 0.28;
+      this.attackCd = 0.38;
+      this.audio.chop();
+      this.spawnChips(rock.x, rock.z);
+      this.stone += 1;
+      this.audio.pickup();
+      this.toastMsg("Stone chipped free.");
+      return;
+    }
+    this.toastMsg("Walk up to a pine or rock, then Chop.");
+  }
+
+  private hitTree(t: TreeState): void {
+    this.attackCd = this.hasReinforcedAxe ? 0.28 : 0.38;
+    this.swingT = 0.28;
+    this.audio.chop();
+    t.hp -= this.hasReinforcedAxe ? 2 : 1;
+    this.shake = 0.14;
+    const mesh = this.treeMeshes.get(t.id);
+    if (mesh) mesh.rotation.z = (Math.random() - 0.5) * 0.12;
+    this.spawnChips(t.x, t.z);
+    if (t.hp <= 0) this.fellTree(t);
+  }
+
+  private fellTree(t: TreeState): void {
+    t.felled = true;
+    this.treesChopped += 1;
+    const mesh = this.treeMeshes.get(t.id);
+    if (mesh) this.falling.push({ mesh, t: 0, tree: t });
+    const n = 4 + Math.floor(Math.random() * 3);
+    const dropX = t.x + (this.playerX - t.x) * 0.35;
+    const dropZ = t.z + (this.playerZ - t.z) * 0.35;
+    this.addPickup("wood", dropX, dropZ, n);
+    if (dist(this.playerX, this.playerZ, dropX, dropZ) < 5.2) {
+      this.wood += n;
+      const last = this.pickups[this.pickups.length - 1];
+      if (last?.kind === "wood") {
+        last.amount = 0;
+        const mesh = this.pickupMeshes.get(last.id);
+        if (mesh) this.scene.remove(mesh);
+        this.pickups = this.pickups.filter((p) => p.amount > 0);
+      }
+      this.audio.pickup();
+      this.toastMsg(`Pine felled. +${n} wood.`);
+    } else {
+      this.toastMsg(`Pine felled. +${n} wood nearby.`);
+    }
+  }
+
+  private spawnChips(x: number, z: number): void {
+    for (let i = 0; i < 7; i++) {
+      const chip = makeChip();
+      chip.position.set(x, 1.1, z);
+      this.scene.add(chip);
+      this.chips.push({
+        mesh: chip,
+        vx: (Math.random() - 0.5) * 3,
+        vy: 1.5 + Math.random() * 2,
+        vz: (Math.random() - 0.5) * 3,
+        life: 0.55,
+      });
+    }
+  }
+
+  private onFloor(): boolean {
+    return this.floors.some((f) => dist(this.playerX, this.playerZ, f.x, f.z) < 1.05);
   }
 
   private addPickup(kind: Pickup["kind"], x: number, z: number, amount: number): void {
@@ -843,8 +1118,8 @@ export class Game {
   private updateAmbient(dt: number): void {
     this.titleOrbit += dt * 0.18;
     const r = 15;
-    this.camera.position.set(Math.cos(this.titleOrbit) * r, 12, Math.sin(this.titleOrbit) * r);
-    this.camera.lookAt(-4.5, 1.1, 0);
+    this.camera.position.set(Math.cos(this.titleOrbit) * r, 11.2, Math.sin(this.titleOrbit) * r);
+    this.camera.lookAt(0, 1.0, 0);
     this.cycleT += dt * 0.35;
     this.fuel = 70;
     this.updateLights(dt);
@@ -925,6 +1200,7 @@ export class Game {
       };
       this.wolves.push(w);
       const mesh = makeWolf();
+      mesh.scale.setScalar(1.22);
       mesh.position.set(w.x, 0, w.z);
       this.scene.add(mesh);
       this.wolfMeshes.set(w.id, mesh);
@@ -944,10 +1220,17 @@ export class Game {
 
   private handleInput(dt: number): void {
     const s = this.input.state;
-    if (s.craftPressed) this.craftOpen = !this.craftOpen;
+    if (s.craftPressed) this.onHudAction("craft");
     if (s.buildPressed) this.onHudAction("build");
     if (s.trapsPressed) this.onHudAction("traps");
     if (s.fifthPressed) this.fifthAction();
+    if (s.chopPressed || s.chop || this.chopHeld) {
+      this.chopHold += dt;
+      if (s.chopPressed || this.chopHold > 0.38) {
+        this.chopNearest();
+        this.chopHold = 0;
+      }
+    } else this.chopHold = 0;
     if (s.cycleTool) {
       const order: Tool[] = this.hasTorch ? ["axe", "bow", "torch"] : ["axe", "bow"];
       const i = order.indexOf(this.tool);
@@ -1015,19 +1298,18 @@ export class Game {
     const fx = this.playerX + Math.sin(this.playerYaw) * 1.3;
     const fz = this.playerZ + Math.cos(this.playerYaw) * 1.3;
     for (const t of this.trees) {
-      if (!t.felled && dist(fx, fz, t.x, t.z) < reach) {
-        t.hp -= this.hasReinforcedAxe ? 2 : 1;
-        this.shake = 0.12;
-        if (t.hp <= 0) {
-          t.felled = true;
-          this.treesChopped += 1;
-          this.addTreeMesh(t);
-          const n = 2 + Math.floor(Math.random() * 3);
-          this.addPickup("wood", t.x + 0.6, t.z, n);
-          this.toastMsg(`Pine felled. +${n} wood nearby.`);
-        }
+      if (!t.felled && dist(this.playerX, this.playerZ, t.x, t.z) < 3.0) {
+        this.hitTree(t);
         return;
       }
+    }
+    const rock = this.nearestRock();
+    if (rock) {
+      this.spawnChips(rock.x, rock.z);
+      this.stone += 1;
+      this.audio.pickup();
+      this.toastMsg("Stone chipped free.");
+      return;
     }
     const dmg = this.hasReinforcedAxe ? 2.2 : 1.3;
     for (const d of this.deer) {
@@ -1091,7 +1373,7 @@ export class Game {
 
   private updatePlayer(dt: number): void {
     const s = this.input.state;
-    const speed = 6.4;
+    const speed = this.onFloor() ? 7.3 : 6.4;
     let nx = this.playerX + s.moveX * speed * dt;
     let nz = this.playerZ + s.moveZ * speed * dt;
     nx = clamp(nx, -MAP, MAP);
@@ -1114,7 +1396,7 @@ export class Game {
   }
 
   private blocked(x: number, z: number): boolean {
-    if (dist(x, z, -5.6, -4.8) < 2.1) return true;
+    if (this.cabinLevel > 0 && dist(x, z, this.cabinX, this.cabinZ) < 2.1) return true;
     for (const t of this.trees) {
       if (!t.felled && dist(x, z, t.x, t.z) < 0.85 * t.scale) return true;
     }
@@ -1123,6 +1405,9 @@ export class Game {
     }
     for (const w of this.walls) {
       if (w.hp > 0 && dist(x, z, w.x, w.z) < 0.85) return true;
+    }
+    for (const p of this.props) {
+      if (dist(x, z, p.x, p.z) < (p.kind === "gate" ? 0.7 : 0.8)) return true;
     }
     return false;
   }
@@ -1157,7 +1442,8 @@ export class Game {
 
   private inWarmLight(x: number, z: number): boolean {
     if (dist(x, z, 0, 0) < this.fireRadius()) return true;
-    if (dist(x, z, -5.6, -4.8) < 3.4 + this.cabinLevel) return true;
+    if (this.cabinLevel > 0 && dist(x, z, this.cabinX, this.cabinZ) < 3.4 + this.cabinLevel) return true;
+    if (this.floors.some((f) => dist(x, z, f.x, f.z) < 1.1) && dist(x, z, 0, 0) < this.fireRadius() + 3) return true;
     for (const l of this.lanterns) {
       if (dist(x, z, l.x, l.z) < 5.2) return true;
     }
@@ -1321,11 +1607,19 @@ export class Game {
 
   private updatePickups(): void {
     for (const p of this.pickups) {
-      if (dist(this.playerX, this.playerZ, p.x, p.z) < 1.3) {
+      const d = dist(this.playerX, this.playerZ, p.x, p.z);
+      if (d < 3.4 && d > 0.15) {
+        p.x += (this.playerX - p.x) * 0.28;
+        p.z += (this.playerZ - p.z) * 0.28;
+        const mesh = this.pickupMeshes.get(p.id);
+        if (mesh) mesh.position.set(p.x, 0, p.z);
+      }
+      if (dist(this.playerX, this.playerZ, p.x, p.z) < 2.1) {
         if (p.kind === "wood") this.wood += p.amount;
         if (p.kind === "pelt") this.pelts += p.amount;
         if (p.kind === "meat") this.rawMeat += p.amount;
         if (p.kind === "iron") this.iron += p.amount;
+        if (p.kind === "stone") this.stone += p.amount;
         p.amount = 0;
         const mesh = this.pickupMeshes.get(p.id);
         if (mesh) this.scene.remove(mesh);
@@ -1347,7 +1641,8 @@ export class Game {
     if (blizzard) drain *= 1.7;
     if (this.fuel <= 1 && night) drain *= 1.8;
     if (this.hasCloak) drain *= 0.5;
-    if (warm) this.warmth = clamp(this.warmth + 10 * dt, 0, 100);
+    if (this.onFloor()) drain *= 0.82;
+    if (warm) this.warmth = clamp(this.warmth + (this.onFloor() ? 12 : 10) * dt, 0, 100);
     else this.warmth = clamp(this.warmth - drain * dt, 0, 100);
 
     this.hunger = clamp(this.hunger - dt * 0.55, 0, 100);
@@ -1363,34 +1658,50 @@ export class Game {
   private updateLights(dt: number): void {
     const { phase } = this.phaseInfo();
     const blizzard = this.isBlizzard();
-    let sky = 0x15202c;
-    let sunCol = 0x8aa0c0;
-    let sunI = 0.34;
-    let hemiI = 0.46;
-    let fogD = 0.028;
+    let sky = 0x071018;
+    let sunCol = 0x5a74a0;
+    let sunI = 0.08;
+    let hemiI = 0.18;
+    let fogD = 0.03;
+    let hemiSky = 0x3d5270;
+    let hemiGround = 0x101820;
     if (phase === "day") {
-      sky = 0xd5e4ef;
-      sunCol = 0xffe2b0;
-      sunI = 1.4;
-      hemiI = 0.62;
-      fogD = 0.007;
+      sky = 0xc8d8e6;
+      sunCol = 0xfff4e8;
+      sunI = 1.32;
+      hemiI = 0.42;
+      fogD = 0.0052;
+      hemiSky = 0xd4e4f0;
+      hemiGround = 0x5a788c;
     } else if (phase === "dawn") {
-      sky = 0x8aa0b4;
+      sky = 0x8aa4b8;
       sunCol = 0xffc090;
-      sunI = 0.8;
-      hemiI = 0.5;
-      fogD = 0.018;
+      sunI = 0.82;
+      hemiI = 0.28;
+      fogD = 0.014;
+      hemiSky = 0xb4c8d6;
+      hemiGround = 0x3e5464;
     } else if (phase === "dusk") {
-      sky = 0x3a4a62;
-      sunCol = 0xff8a4a;
-      sunI = 0.55;
-      hemiI = 0.4;
+      sky = 0x0e1a2c;
+      sunCol = 0xff7a38;
+      sunI = 0.14;
+      hemiI = 0.12;
       fogD = 0.022;
+      hemiSky = 0x2c4460;
+      hemiGround = 0x0c1420;
+    } else {
+      sky = 0x030810;
+      sunCol = 0x243858;
+      sunI = 0.028;
+      hemiI = 0.08;
+      fogD = 0.028;
+      hemiSky = 0x142438;
+      hemiGround = 0x050a12;
     }
     if (blizzard) {
-      sky = 0x1a2834;
-      sunI *= 0.45;
-      fogD = 0.045;
+      sky = 0x0c141c;
+      sunI *= 0.4;
+      fogD = 0.055;
     }
     const bg = this.scene.background as THREE.Color;
     bg.lerp(new THREE.Color(sky), 1 - Math.exp(-2 * dt));
@@ -1400,12 +1711,19 @@ export class Game {
     this.sun.color.lerp(new THREE.Color(sunCol), 1 - Math.exp(-2 * dt));
     this.sun.intensity = damp(this.sun.intensity, sunI, 2, dt);
     this.hemi.intensity = damp(this.hemi.intensity, hemiI, 2, dt);
+    this.hemi.color.lerp(new THREE.Color(hemiSky), 1 - Math.exp(-2 * dt));
+    this.hemi.groundColor.lerp(new THREE.Color(hemiGround), 1 - Math.exp(-2 * dt));
     this.sun.position.set(phase === "day" ? 16 : -10, phase === "night" ? 18 : 26, 12);
 
     const flicker = 0.85 + Math.sin(performance.now() * 0.02) * 0.12 + Math.random() * 0.06;
     const strength = this.fuel / 100;
-    this.fire.light.intensity = strength * 10 * flicker * (0.8 + this.fireTier * 0.25);
-    this.fire.light.distance = 10 + this.fireRadius() * 1.4;
+    const nightBoost = phase === "night" || phase === "dusk" ? 2.15 : 1.28;
+    this.fire.light.intensity = strength * 38 * flicker * (0.95 + this.fireTier * 0.32) * nightBoost;
+    this.fire.light.distance = 12 + this.fireRadius() * 1.25;
+    this.fire.light.color.setHex(0xff8a32);
+    const glowMat = this.fire.glow.material as THREE.MeshBasicMaterial;
+    glowMat.opacity = this.fuel > 1 ? 0.18 + strength * 0.2 * flicker : 0.02;
+    this.fire.glow.scale.setScalar(0.95 + this.fireRadius() * 0.04);
     this.fire.flames.forEach((f, i) => {
       f.visible = this.fuel > 1;
       f.scale.setScalar((0.7 + strength * 0.6) * (0.9 + Math.sin(performance.now() * 0.015 + i) * 0.12));
@@ -1428,8 +1746,8 @@ export class Game {
       pos.setXYZ(i, x, y, z);
     }
     pos.needsUpdate = true;
-    (this.snow.material as THREE.PointsMaterial).opacity = blizzard ? 0.95 : 0.55;
-    (this.snow.material as THREE.PointsMaterial).size = blizzard ? 0.18 : 0.1;
+    (this.snow.material as THREE.PointsMaterial).opacity = blizzard ? 0.95 : 0.62;
+    (this.snow.material as THREE.PointsMaterial).size = blizzard ? 0.2 : 0.11;
 
     const sp = this.sparks.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < sp.count; i++) {
@@ -1448,17 +1766,17 @@ export class Game {
 
   private updateCamera(dt: number): void {
     const portrait = this.camera.aspect < 0.8;
-    const distCam = portrait ? 17 : 13.4;
-    const height = portrait ? 18 : 15.2;
+    const distCam = portrait ? 13.8 : 13.2;
+    const height = portrait ? 10.2 : 9.6;
     this.camTarget.set(this.playerX, 0, this.playerZ);
-    const desired = new THREE.Vector3(this.playerX + distCam * 0.72, height, this.playerZ + distCam * 0.72);
+    const desired = new THREE.Vector3(this.playerX + distCam * 0.7, height, this.playerZ + distCam * 0.7);
     this.camera.position.lerp(desired, 1 - Math.exp(-4 * dt));
     if (this.shake > 0) {
       this.camera.position.x += (Math.random() - 0.5) * this.shake;
       this.camera.position.y += (Math.random() - 0.5) * this.shake;
       this.shake = Math.max(0, this.shake - dt * 1.4);
     }
-    this.camera.lookAt(this.camTarget.x, 1.1, this.camTarget.z);
+    this.camera.lookAt(this.camTarget.x, 0.85, this.camTarget.z);
   }
 
   private updateVisuals(dt: number): void {
@@ -1466,10 +1784,78 @@ export class Game {
       const m = this.pickupMeshes.get(p.id);
       if (m) m.rotation.y += dt * 1.5;
     }
+
+    const tree = this.screen === "play" ? this.nearestTree() : null;
+    const rock = this.screen === "play" && !tree ? this.nearestRock() : null;
+    this.highlight.visible = !!tree || !!rock;
+    if (tree) {
+      this.highlight.position.set(tree.x, 0.07, tree.z);
+      const pulse = 1 + Math.sin(performance.now() * 0.006) * 0.06;
+      this.highlight.scale.setScalar(pulse * tree.scale);
+    } else if (rock) {
+      this.highlight.position.set(rock.x, 0.07, rock.z);
+      const pulse = 1 + Math.sin(performance.now() * 0.006) * 0.06;
+      this.highlight.scale.setScalar(pulse * 0.72);
+    }
+
+    for (const t of this.trees) {
+      if (t.felled) continue;
+      const mesh = this.treeMeshes.get(t.id);
+      if (mesh) mesh.rotation.z = damp(mesh.rotation.z, 0, 8, dt);
+    }
+
+    for (const chip of this.chips) {
+      chip.life -= dt;
+      chip.vy -= 9 * dt;
+      chip.mesh.position.x += chip.vx * dt;
+      chip.mesh.position.y += chip.vy * dt;
+      chip.mesh.position.z += chip.vz * dt;
+      chip.mesh.rotation.x += dt * 8;
+      chip.mesh.rotation.z += dt * 6;
+      if (chip.life <= 0) this.scene.remove(chip.mesh);
+    }
+    this.chips = this.chips.filter((c) => c.life > 0);
+
+    for (const fall of this.falling) {
+      fall.t += dt;
+      fall.mesh.rotation.z = Math.min(1.4, fall.t * 2.4);
+      fall.mesh.position.y = Math.max(-0.15, 0.05 - fall.t * 0.2);
+      if (fall.t > 0.72) {
+        this.scene.remove(fall.mesh);
+        this.addTreeMesh(fall.tree);
+      }
+    }
+    this.falling = this.falling.filter((f) => f.t <= 0.72);
+
+    if (this.cabinLevel > 0 && Math.random() < dt * 2.4) {
+      const puff = makeSmokePuff();
+      const yaw = 0.4;
+      const lx = -1.22;
+      const lz = -0.42;
+      puff.position.set(
+        this.cabinX + lx * Math.cos(yaw) + lz * Math.sin(yaw),
+        4.45,
+        this.cabinZ - lx * Math.sin(yaw) + lz * Math.cos(yaw),
+      );
+      this.scene.add(puff);
+      this.smoke.push({ mesh: puff, life: 1.6 });
+    }
+    for (const puff of this.smoke) {
+      puff.life -= dt;
+      puff.mesh.position.y += dt * 0.7;
+      puff.mesh.position.x += dt * 0.18;
+      puff.mesh.scale.addScalar(dt * 0.55);
+      const mat = puff.mesh.material as THREE.MeshStandardMaterial;
+      mat.opacity = Math.max(0, puff.life * 0.28);
+      if (puff.life <= 0) this.scene.remove(puff.mesh);
+    }
+    this.smoke = this.smoke.filter((s) => s.life > 0);
   }
 
   private promptText(): string {
-    if (this.craftOpen) return "";
+    if (this.craftOpen || this.buildOpen) return "";
+    if (this.nearestTree()) return "Chop — fell the highlighted pine";
+    if (this.nearestRock()) return "Chop — chip stone from the highlighted rock";
     const touch =
       this.input.state.usingTouch ||
       window.matchMedia("(pointer: coarse)").matches ||
@@ -1503,9 +1889,12 @@ export class Game {
       rawMeat: this.rawMeat,
       cookedMeat: this.cookedMeat,
       iron: this.iron,
+      stone: this.stone,
       tool: this.tool,
+      chopReady: !!this.nearestTree() || !!this.nearestRock(),
       placeMode: this.placeMode,
       craftOpen: this.craftOpen,
+      buildOpen: this.buildOpen,
       hasCloak: this.hasCloak,
       hasRecurve: this.hasRecurve,
       hasReinforcedAxe: this.hasReinforcedAxe,
@@ -1515,7 +1904,7 @@ export class Game {
       fireOut: this.fuel <= 1,
       muted: this.muted,
       prompt: this.screen === "play" ? this.promptText() : "",
-      toast: this.toastT > 0 && !this.craftOpen ? this.toast : "",
+      toast: this.toastT > 0 && !this.craftOpen && !this.buildOpen ? this.toast : "",
       hasSave: hasSave(),
       daysSurvived: this.day,
       wolvesKilled: this.wolvesKilled,

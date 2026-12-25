@@ -1,6 +1,15 @@
 export type Phase = "day" | "dusk" | "night" | "dawn";
 export type Tool = "axe" | "bow" | "torch";
-export type PlaceMode = null | "wall" | "trap" | "lantern";
+export type PlaceMode =
+  | null
+  | "wall"
+  | "trap"
+  | "lantern"
+  | "floor"
+  | "cabin"
+  | "gate"
+  | "workbench"
+  | "rack";
 export type Screen = "title" | "play" | "controls" | "pause" | "over";
 
 export interface TreeState {
@@ -64,14 +73,29 @@ export interface LanternState {
 
 export interface Pickup {
   id: number;
-  kind: "wood" | "pelt" | "meat" | "iron";
+  kind: "wood" | "pelt" | "meat" | "iron" | "stone";
   x: number;
   z: number;
   amount: number;
 }
 
+export interface FloorState {
+  id: number;
+  x: number;
+  z: number;
+}
+
+export interface PropState {
+  id: number;
+  kind: "workbench" | "rack" | "gate";
+  x: number;
+  z: number;
+  yaw: number;
+  hp: number;
+}
+
 export interface SaveData {
-  version: 1;
+  version: 2;
   day: number;
   cycleT: number;
   warmth: number;
@@ -84,17 +108,22 @@ export interface SaveData {
   rawMeat: number;
   cookedMeat: number;
   iron: number;
+  stone: number;
   hasCloak: boolean;
   hasRecurve: boolean;
   hasReinforcedAxe: boolean;
   hasTorch: boolean;
   cabinLevel: number;
+  cabinX: number;
+  cabinZ: number;
   playerX: number;
   playerZ: number;
   trees: TreeState[];
   walls: WallState[];
   traps: TrapState[];
   lanterns: LanternState[];
+  floors: FloorState[];
+  props: PropState[];
   sledLooted: boolean;
   bearDead: boolean;
   wolvesKilled: number;
@@ -122,9 +151,12 @@ export interface HudSnapshot {
   rawMeat: number;
   cookedMeat: number;
   iron: number;
+  stone: number;
   tool: Tool;
+  chopReady: boolean;
   placeMode: PlaceMode;
   craftOpen: boolean;
+  buildOpen: boolean;
   hasCloak: boolean;
   hasRecurve: boolean;
   hasReinforcedAxe: boolean;

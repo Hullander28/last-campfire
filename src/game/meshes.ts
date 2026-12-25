@@ -31,30 +31,59 @@ function mesh(geo: THREE.BufferGeometry, material: THREE.Material, cast = true, 
   return m;
 }
 
+function hash2(x: number, z: number): number {
+  const n = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
+  return n - Math.floor(n);
+}
+
+function jagged(geo: THREE.BufferGeometry, amount: number, seed: number): void {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const n = hash2(x * 3.1 + seed, z * 2.7 - y) - 0.5;
+    pos.setXYZ(i, x * (1 + n * amount), y * (1 + n * amount * 0.45), z * (1 + n * amount));
+  }
+  geo.computeVertexNormals();
+}
+
 export function makeGround(): THREE.Mesh {
-  const geo = new THREE.PlaneGeometry(140, 140, 56, 56);
+  const geo = new THREE.PlaneGeometry(168, 168, 128, 128);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
-  const cSnow = new THREE.Color(0xdce8f1);
-  const cShade = new THREE.Color(0xb4c6d6);
-  const cIce = new THREE.Color(0x8fb4c8);
+  const cSnow = new THREE.Color(0xf3f8fc);
+  const cLit = new THREE.Color(0xffffff);
+  const cShade = new THREE.Color(0x8eacc0);
+  const cDeep = new THREE.Color(0x2a4664);
+  const cIce = new THREE.Color(0x2f6a8c);
+  const cIceLit = new THREE.Color(0x9ec8dc);
   const tmp = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const z = pos.getZ(i);
     const n =
-      Math.sin(x * 0.17) * Math.cos(z * 0.13) * 0.18 +
-      Math.sin(x * 0.41 + z * 0.27) * 0.08;
+      Math.sin(x * 0.09) * Math.cos(z * 0.08) * 1.45 +
+      Math.sin(x * 0.24 + z * 0.18) * 0.68 +
+      Math.cos(x * 0.05 - z * 0.07) * 0.72 +
+      Math.sin(x * 0.46 - z * 0.38) * 0.32 +
+      (hash2(Math.floor(x * 0.45), Math.floor(z * 0.45)) - 0.5) * 0.5;
     const lake = Math.hypot(x - 34, z - 32);
     const creek = Math.abs(z - Math.sin(x * 0.08) * 6 - 10);
     let y = n;
-    if (lake < 16) y = -0.04;
-    else if (creek < 2.4) y = -0.08;
+    const camp = Math.hypot(x, z);
+    if (camp < 11.2) y *= 0.08 + 0.92 * (camp / 11.2);
+    if (lake < 16.4) y = -0.12 + Math.sin(x * 0.42) * 0.03 + Math.cos(z * 0.38) * 0.025;
+    else if (creek < 2.5) y = -0.16;
     pos.setY(i, y);
-    if (lake < 15.2) tmp.copy(cIce);
-    else if (creek < 2.2) tmp.copy(cIce).lerp(cSnow, 0.35);
-    else tmp.copy(cSnow).lerp(cShade, 0.35 + n * 0.8);
+    const facet = hash2(Math.floor(x * 0.85), Math.floor(z * 0.85));
+    if (lake < 15.6) tmp.copy(cIce).lerp(cIceLit, 0.22 + facet * 0.62);
+    else if (creek < 2.3) tmp.copy(cIce).lerp(cSnow, 0.38 + facet * 0.28);
+    else {
+      const shade = THREE.MathUtils.clamp(0.18 + n * 0.28 + facet * 0.42, 0, 1);
+      tmp.copy(cDeep).lerp(cShade, shade * 0.72).lerp(cSnow, 0.52 + shade * 0.4).lerp(cLit, facet * 0.22);
+    }
     colors[i * 3] = tmp.r;
     colors[i * 3 + 1] = tmp.g;
     colors[i * 3 + 2] = tmp.b;
@@ -63,7 +92,7 @@ export function makeGround(): THREE.Mesh {
   geo.computeVertexNormals();
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.92,
+    roughness: 0.9,
     metalness: 0.02,
     flatShading: true,
   });
@@ -72,15 +101,33 @@ export function makeGround(): THREE.Mesh {
   return ground;
 }
 
+export function makeSnowdrift(scale = 1): THREE.Mesh {
+  const geo = new THREE.IcosahedronGeometry(1.05 * scale, 0);
+  jagged(geo, 0.22, scale * 4);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    pos.setXYZ(i, pos.getX(i) * 1.7, Math.max(0.02, pos.getY(i) * 0.32), pos.getZ(i) * 1.28);
+  }
+  geo.computeVertexNormals();
+  const drift = mesh(geo, mat(0xf8fcff), false, true);
+  drift.position.y = 0.05 * scale;
+  return drift;
+}
+
 export function makeLakeCracks(): THREE.Group {
   const g = new THREE.Group();
-  const crackMat = mat(0x4a6a80, { roughness: 0.4, metalness: 0.15 });
-  for (let i = 0; i < 18; i++) {
-    const len = 2.2 + Math.random() * 5;
-    const crack = mesh(new THREE.BoxGeometry(len, 0.03, 0.08), crackMat, false, false);
-    const a = Math.random() * Math.PI;
-    crack.position.set(34 + Math.cos(a) * Math.random() * 10, 0.02, 32 + Math.sin(a) * Math.random() * 10);
-    crack.rotation.y = a + Math.random();
+  const crackMat = mat(0x1e3a50, { roughness: 0.22, metalness: 0.28 });
+  const iceMat = mat(0x7eafc4, { roughness: 0.18, metalness: 0.2, transparent: true, opacity: 0.55 });
+  const sheet = mesh(new THREE.CircleGeometry(15.2, 18), iceMat, false, true);
+  sheet.rotation.x = -Math.PI / 2;
+  sheet.position.set(34, 0.02, 32);
+  g.add(sheet);
+  for (let i = 0; i < 34; i++) {
+    const len = 2.2 + hash2(i, 3) * 6.4;
+    const crack = mesh(new THREE.BoxGeometry(len, 0.04, 0.07), crackMat, false, false);
+    const a = hash2(i, 9) * Math.PI;
+    crack.position.set(34 + Math.cos(a) * hash2(i, 2) * 11, 0.04, 32 + Math.sin(a) * hash2(i, 5) * 11);
+    crack.rotation.y = a + hash2(i, 7);
     g.add(crack);
   }
   return g;
@@ -88,178 +135,340 @@ export function makeLakeCracks(): THREE.Group {
 
 export function makePine(scale = 1): THREE.Group {
   const g = new THREE.Group();
-  const trunk = mesh(new THREE.CylinderGeometry(0.16 * scale, 0.24 * scale, 1.35 * scale, 6), mat(0x4a3424));
-  trunk.position.y = 0.68 * scale;
+  const trunk = mesh(new THREE.CylinderGeometry(0.13 * scale, 0.28 * scale, 2.9 * scale, 6), mat(0x2a1a10));
+  trunk.position.y = 1.35 * scale;
   g.add(trunk);
-  const greens = [0x1b3d34, 0x23483c, 0x2a5344];
+  const greens = [0x245844, 0x2a634c, 0x316e54, 0x38785c, 0x408464, 0x4a9070];
   const layers = [
-    { y: 1.4, r: 1.45, h: 1.7 },
-    { y: 2.3, r: 1.12, h: 1.5 },
-    { y: 3.1, r: 0.78, h: 1.3 },
+    { y: 2.15, r: 1.22, h: 2.15 },
+    { y: 3.28, r: 1.02, h: 1.95 },
+    { y: 4.28, r: 0.82, h: 1.75 },
+    { y: 5.18, r: 0.62, h: 1.52 },
+    { y: 5.98, r: 0.42, h: 1.28 },
+    { y: 6.68, r: 0.24, h: 1.05 },
   ];
   layers.forEach((L, i) => {
     const cone = mesh(new THREE.ConeGeometry(L.r * scale, L.h * scale, 7), mat(greens[i]!));
     cone.position.y = L.y * scale;
+    cone.rotation.y = i * 0.38;
     g.add(cone);
-    const snow = mesh(
-      new THREE.ConeGeometry(L.r * 0.72 * scale, L.h * 0.28 * scale, 7),
-      mat(0xe8eef4),
-      false,
-      true,
-    );
-    snow.position.y = (L.y + L.h * 0.28) * scale;
+    const snow = mesh(new THREE.ConeGeometry(L.r * 0.7 * scale, L.h * 0.16 * scale, 7), mat(0xf7fbfe), false, true);
+    snow.position.y = (L.y + L.h * 0.36) * scale;
+    snow.rotation.y = i * 0.38 + 0.1;
     g.add(snow);
+    for (let b = 0; b < 3; b++) {
+      const a = i * 0.9 + b * 2.1;
+      const bough = mesh(new THREE.ConeGeometry(0.28 * scale, 0.7 * scale, 5), mat(greens[Math.min(i + 1, 5)]!));
+      bough.position.set(Math.cos(a) * L.r * 0.78 * scale, (L.y - L.h * 0.28) * scale, Math.sin(a) * L.r * 0.78 * scale);
+      bough.rotation.z = Math.cos(a) * 1.15;
+      bough.rotation.x = -Math.sin(a) * 1.15;
+      g.add(bough);
+      const boughSnow = mesh(new THREE.ConeGeometry(0.16 * scale, 0.12 * scale, 5), mat(0xf8fcff), false, true);
+      boughSnow.position.set(
+        Math.cos(a) * L.r * 0.86 * scale,
+        (L.y - L.h * 0.16) * scale,
+        Math.sin(a) * L.r * 0.86 * scale,
+      );
+      boughSnow.rotation.z = Math.cos(a) * 0.8;
+      boughSnow.rotation.x = -Math.sin(a) * 0.8;
+      g.add(boughSnow);
+    }
   });
   return g;
 }
 
 export function makeStump(): THREE.Group {
   const g = new THREE.Group();
-  const stump = mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.28, 6), mat(0x5a4030));
-  stump.position.y = 0.14;
+  const stump = mesh(new THREE.CylinderGeometry(0.26, 0.34, 0.4, 7), mat(0x3e2a1c));
+  stump.position.y = 0.2;
   g.add(stump);
-  const top = mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.04, 6), mat(0xc4a882), false, true);
-  top.position.y = 0.29;
+  const top = mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.05, 7), mat(0xd2b07a), false, true);
+  top.position.y = 0.41;
   g.add(top);
+  const ring = mesh(new THREE.TorusGeometry(0.12, 0.015, 5, 10), mat(0xb08958), false, false);
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = 0.44;
+  g.add(ring);
+  const snow = mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.035, 7), mat(0xeef5fa), false, true);
+  snow.position.y = 0.45;
+  g.add(snow);
   return g;
 }
 
 export function makeRock(scale = 1): THREE.Mesh {
-  const geo = new THREE.IcosahedronGeometry(0.7 * scale, 0);
+  const geo = new THREE.IcosahedronGeometry(0.92 * scale, 0);
+  jagged(geo, 0.28, scale * 7);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
-    pos.setXYZ(
-      i,
-      pos.getX(i) * (0.85 + Math.random() * 0.3),
-      pos.getY(i) * (0.55 + Math.random() * 0.25),
-      pos.getZ(i) * (0.85 + Math.random() * 0.3),
-    );
+    pos.setXYZ(i, pos.getX(i) * 1.05, pos.getY(i) * 0.62, pos.getZ(i) * 0.98);
   }
   geo.computeVertexNormals();
-  const rock = mesh(geo, mat(0x6d7682));
-  rock.position.y = 0.28 * scale;
-  const snow = mesh(new THREE.IcosahedronGeometry(0.42 * scale, 0), mat(0xe4edf4), false, true);
-  snow.position.y = 0.42 * scale;
-  snow.scale.y = 0.35;
+  const rock = mesh(geo, mat(0x7a92a4, { roughness: 0.32, metalness: 0.18 }));
+  rock.position.y = 0.34 * scale;
+  const snow = mesh(new THREE.IcosahedronGeometry(0.58 * scale, 0), mat(0xf4f9fc), false, true);
+  snow.position.y = 0.52 * scale;
+  snow.scale.set(1.22, 0.3, 1.1);
   rock.add(snow);
   return rock;
 }
 
-export function makeCampfire(): { group: THREE.Group; flames: THREE.Mesh[]; light: THREE.PointLight } {
+export function makeCampfire(): { group: THREE.Group; flames: THREE.Mesh[]; light: THREE.PointLight; glow: THREE.Mesh } {
   const group = new THREE.Group();
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2;
-    const stone = mesh(new THREE.IcosahedronGeometry(0.28, 0), mat(0x6a727c));
-    stone.position.set(Math.cos(a) * 1.15, 0.16, Math.sin(a) * 1.15);
-    stone.scale.set(1.1, 0.7, 1);
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const stone = mesh(new THREE.IcosahedronGeometry(0.32 + (i % 3) * 0.04, 0), mat(i % 2 ? 0x4a5560 : 0x6a7680));
+    stone.position.set(Math.cos(a) * 1.42, 0.2, Math.sin(a) * 1.42);
+    stone.scale.set(1.25, 0.72, 1.1);
+    stone.rotation.set(0.2, a, 0.1);
     group.add(stone);
   }
-  for (let i = 0; i < 5; i++) {
-    const log = mesh(new THREE.CylinderGeometry(0.09, 0.11, 1.35, 6), mat(0x5a3a22));
+  const ash = mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.08, 10), mat(0x2a2420), false, true);
+  ash.position.y = 0.05;
+  group.add(ash);
+  for (let i = 0; i < 6; i++) {
+    const log = mesh(new THREE.CylinderGeometry(0.12, 0.15, 1.85, 6), mat(i % 2 ? 0x4a301c : 0x3a2616));
     log.rotation.z = Math.PI / 2;
-    log.rotation.y = (i / 5) * Math.PI;
-    log.position.y = 0.18 + (i % 2) * 0.08;
+    log.rotation.y = (i / 6) * Math.PI + 0.2;
+    log.position.y = 0.2 + (i % 3) * 0.11;
     group.add(log);
+    const end = mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.05, 6), mat(0xd0aa72), false, true);
+    end.rotation.copy(log.rotation);
+    end.position.set(Math.cos(log.rotation.y) * 0.9, log.position.y, Math.sin(log.rotation.y) * 0.9);
+    group.add(end);
   }
+  const ember = mesh(
+    new THREE.IcosahedronGeometry(0.38, 0),
+    mat(0xff6a22, { emissive: 0xff4a10, emissiveIntensity: 2.1, roughness: 0.32 }),
+    false,
+    false,
+  );
+  ember.position.y = 0.26;
+  group.add(ember);
   const flames: THREE.Mesh[] = [];
-  const flameCols = [0xff6a1a, 0xff9a32, 0xffd56a];
+  const flameCols = [0xff3206, 0xff5a10, 0xff8420, 0xffb038, 0xffd56a, 0xfff0b0];
   flameCols.forEach((c, i) => {
     const flame = mesh(
-      new THREE.ConeGeometry(0.38 - i * 0.08, 1.15 - i * 0.18, 6),
-      mat(c, { emissive: c, emissiveIntensity: 1.4, roughness: 0.4 }),
+      new THREE.ConeGeometry(0.58 - i * 0.07, 1.7 - i * 0.16, 6),
+      mat(c, { emissive: c, emissiveIntensity: 2.05, roughness: 0.24 }),
       false,
       false,
     );
-    flame.position.y = 0.7 + i * 0.12;
+    flame.position.y = 0.78 + i * 0.15;
     group.add(flame);
     flames.push(flame);
   });
-  const light = new THREE.PointLight(0xff8a3a, 8, 22, 1.6);
-  light.position.set(0, 1.6, 0);
+  const light = new THREE.PointLight(0xff8a32, 42, 32, 1.45);
+  light.position.set(0, 1.9, 0);
   light.castShadow = true;
   light.shadow.mapSize.set(512, 512);
+  light.shadow.bias = -0.002;
   group.add(light);
-  return { group, flames, light };
+  const glow = new THREE.Mesh(
+    new THREE.CircleGeometry(6.4, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0xff9a40,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    }),
+  );
+  glow.rotation.x = -Math.PI / 2;
+  glow.position.y = 0.045;
+  group.add(glow);
+  return { group, flames, light, glow };
 }
 
 export function makeCabin(level: number): THREE.Group {
   const g = new THREE.Group();
-  const wood = mat(level > 1 ? 0x7a4e2a : 0x6b4423);
+  const wood = mat(level > 1 ? 0x8a5830 : 0x744828);
   const dark = mat(0x3a2818);
-  const body = mesh(new THREE.BoxGeometry(3.4, 2.1, 2.8), wood);
-  body.position.y = 1.05;
+  const stone = mat(0x5c656e);
+  const foundation = mesh(new THREE.BoxGeometry(4.05, 0.3, 3.4), stone);
+  foundation.position.y = 0.15;
+  g.add(foundation);
+  const body = mesh(new THREE.BoxGeometry(3.7, 2.28, 3.1), wood);
+  body.position.y = 1.32;
   g.add(body);
-  const roofL = mesh(new THREE.BoxGeometry(3.9, 0.12, 1.9), mat(0x2c3138));
-  roofL.position.set(0, 2.45, -0.7);
-  roofL.rotation.x = 0.55;
-  g.add(roofL);
-  const roofR = mesh(new THREE.BoxGeometry(3.9, 0.12, 1.9), mat(0x2c3138));
-  roofR.position.set(0, 2.45, 0.7);
-  roofR.rotation.x = -0.55;
-  g.add(roofR);
-  const snowL = mesh(new THREE.BoxGeometry(3.95, 0.08, 1.7), mat(0xe6eef4), false, true);
-  snowL.position.set(0, 2.58, -0.62);
-  snowL.rotation.x = 0.55;
-  g.add(snowL);
-  const snowR = mesh(new THREE.BoxGeometry(3.95, 0.08, 1.7), mat(0xe6eef4), false, true);
-  snowR.position.set(0, 2.58, 0.62);
-  snowR.rotation.x = -0.55;
-  g.add(snowR);
-  const chimney = mesh(new THREE.BoxGeometry(0.42, 1.1, 0.42), mat(0x5a616a));
-  chimney.position.set(-1.1, 2.7, -0.4);
-  g.add(chimney);
-  const door = mesh(new THREE.BoxGeometry(0.7, 1.25, 0.08), dark);
-  door.position.set(0, 0.7, 1.42);
-  g.add(door);
-  const winMat = mat(0xffc56a, { emissive: 0xffb040, emissiveIntensity: 1.1, roughness: 0.3 });
-  const w1 = mesh(new THREE.BoxGeometry(0.45, 0.45, 0.06), winMat, false, false);
-  w1.position.set(-1.05, 1.25, 1.42);
-  g.add(w1);
-  const w2 = mesh(new THREE.BoxGeometry(0.45, 0.45, 0.06), winMat, false, false);
-  w2.position.set(1.05, 1.25, 1.42);
-  g.add(w2);
-  if (level > 1) {
-    const porch = mesh(new THREE.BoxGeometry(3.6, 0.12, 1.1), mat(0x5a3c24));
-    porch.position.set(0, 0.08, 1.9);
-    g.add(porch);
+  for (let i = 0; i < 7; i++) {
+    const y = 0.4 + i * 0.3;
+    const logF = mesh(new THREE.CylinderGeometry(0.15, 0.15, 3.85, 6), wood);
+    logF.rotation.z = Math.PI / 2;
+    logF.position.set(0, y, 1.58);
+    g.add(logF);
+    const logB = mesh(new THREE.CylinderGeometry(0.15, 0.15, 3.85, 6), wood);
+    logB.rotation.z = Math.PI / 2;
+    logB.position.set(0, y, -1.58);
+    g.add(logB);
+    const logL = mesh(new THREE.CylinderGeometry(0.15, 0.15, 3.25, 6), wood);
+    logL.rotation.x = Math.PI / 2;
+    logL.position.set(-1.88, y, 0);
+    g.add(logL);
+    const logR = mesh(new THREE.CylinderGeometry(0.15, 0.15, 3.25, 6), wood);
+    logR.rotation.x = Math.PI / 2;
+    logR.position.set(1.88, y, 0);
+    g.add(logR);
+    for (const [x, z] of [
+      [-1.88, 1.58],
+      [1.88, 1.58],
+      [-1.88, -1.58],
+      [1.88, -1.58],
+    ] as const) {
+      const end = mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.18, 6), mat(0xd0aa72), false, true);
+      end.rotation.z = Math.PI / 2;
+      end.position.set(x, y, z);
+      g.add(end);
+    }
   }
+  const roofL = mesh(new THREE.BoxGeometry(4.7, 0.2, 2.55), mat(0x2c3844));
+  roofL.position.set(0, 3.05, -0.92);
+  roofL.rotation.x = 0.68;
+  g.add(roofL);
+  const roofR = mesh(new THREE.BoxGeometry(4.7, 0.2, 2.55), mat(0x2c3844));
+  roofR.position.set(0, 3.05, 0.92);
+  roofR.rotation.x = -0.68;
+  g.add(roofR);
+  const snowL = mesh(new THREE.BoxGeometry(4.82, 0.18, 2.28), mat(0xf7fbfe), false, true);
+  snowL.position.set(0, 3.26, -0.82);
+  snowL.rotation.x = 0.68;
+  g.add(snowL);
+  const snowR = mesh(new THREE.BoxGeometry(4.82, 0.18, 2.28), mat(0xf7fbfe), false, true);
+  snowR.position.set(0, 3.26, 0.82);
+  snowR.rotation.x = -0.68;
+  g.add(snowR);
+  const ridge = mesh(new THREE.BoxGeometry(4.86, 0.16, 0.32), mat(0xf4f9fc), false, true);
+  ridge.position.set(0, 3.72, 0);
+  g.add(ridge);
+  const gable = mesh(new THREE.ConeGeometry(1.7, 1.15, 4), wood);
+  gable.rotation.y = Math.PI / 4;
+  gable.position.set(0, 3.05, 1.52);
+  gable.scale.set(1.15, 1, 0.18);
+  g.add(gable);
+  const chimney = mesh(new THREE.BoxGeometry(0.58, 1.7, 0.58), stone);
+  chimney.position.set(-1.22, 3.42, -0.42);
+  g.add(chimney);
+  const cap = mesh(new THREE.BoxGeometry(0.72, 0.14, 0.72), mat(0x4a525a));
+  cap.position.set(-1.22, 4.28, -0.42);
+  g.add(cap);
+  const door = mesh(new THREE.BoxGeometry(0.82, 1.46, 0.08), dark);
+  door.position.set(0, 0.96, 1.62);
+  g.add(door);
+  const knob = mesh(new THREE.SphereGeometry(0.05, 6, 5), mat(0xc4a060, { metalness: 0.4 }), false, false);
+  knob.position.set(0.28, 0.96, 1.68);
+  g.add(knob);
+  const winMat = mat(0xffd080, { emissive: 0xffb040, emissiveIntensity: 2.4, roughness: 0.22 });
+  for (const x of [-1.18, 1.18]) {
+    const frame = mesh(new THREE.BoxGeometry(0.68, 0.68, 0.06), dark, false, false);
+    frame.position.set(x, 1.48, 1.62);
+    g.add(frame);
+    const w = mesh(new THREE.BoxGeometry(0.5, 0.5, 0.05), winMat, false, false);
+    w.position.set(x, 1.48, 1.66);
+    g.add(w);
+    const mullV = mesh(new THREE.BoxGeometry(0.045, 0.5, 0.04), dark, false, false);
+    mullV.position.set(x, 1.48, 1.69);
+    g.add(mullV);
+    const mullH = mesh(new THREE.BoxGeometry(0.5, 0.045, 0.04), dark, false, false);
+    mullH.position.set(x, 1.48, 1.69);
+    g.add(mullH);
+  }
+  const cabinLight = new THREE.PointLight(0xffb060, 4.4 + level, 14, 1.5);
+  cabinLight.position.set(0, 1.7, 1.9);
+  g.add(cabinLight);
+  if (level > 1) {
+    const porch = mesh(new THREE.BoxGeometry(4.0, 0.12, 1.28), mat(0x6a4428));
+    porch.position.set(0, 0.24, 2.22);
+    g.add(porch);
+    const step = mesh(new THREE.BoxGeometry(1.1, 0.1, 0.4), mat(0x5a3c24));
+    step.position.set(0, 0.12, 2.95);
+    g.add(step);
+  }
+  return g;
+}
+
+export function makeFloorTile(): THREE.Group {
+  const g = new THREE.Group();
+  const plank = mat(0xe0a45a);
+  const mid = mat(0xc47a3c);
+  const dark = mat(0xa86430);
+  const frame = mat(0x6a3e1c);
+  const base = mesh(new THREE.BoxGeometry(2.08, 0.12, 2.08), frame);
+  base.position.y = 0.08;
+  g.add(base);
+  for (let i = 0; i < 6; i++) {
+    const p = mesh(new THREE.BoxGeometry(1.88, 0.12, 0.28), i % 3 === 0 ? plank : i % 2 ? mid : dark);
+    p.position.set(0, 0.2, -0.74 + i * 0.3);
+    g.add(p);
+  }
+  const borderN = mesh(new THREE.BoxGeometry(2.16, 0.16, 0.16), frame);
+  borderN.position.set(0, 0.18, 1.0);
+  g.add(borderN);
+  const borderS = mesh(new THREE.BoxGeometry(2.16, 0.16, 0.16), frame);
+  borderS.position.set(0, 0.18, -1.0);
+  g.add(borderS);
+  const sideL = mesh(new THREE.BoxGeometry(0.16, 0.16, 2.16), frame);
+  sideL.position.set(-1.0, 0.18, 0);
+  g.add(sideL);
+  const sideR = mesh(new THREE.BoxGeometry(0.16, 0.16, 2.16), frame);
+  sideR.position.set(1.0, 0.18, 0);
+  g.add(sideR);
   return g;
 }
 
 export function makePalisade(reinforced: boolean): THREE.Group {
   const g = new THREE.Group();
-  const wood = mat(reinforced ? 0x6a4424 : 0x7a5430);
-  for (let i = 0; i < 5; i++) {
-    const h = 1.7 + (i % 2) * 0.15;
-    const post = mesh(new THREE.CylinderGeometry(0.11, 0.13, h, 5), wood);
-    post.position.set((i - 2) * 0.38, h / 2, 0);
+  const wood = mat(reinforced ? 0x6e4826 : 0x825830);
+  for (let i = 0; i < 7; i++) {
+    const h = 1.95 + (i % 2) * 0.22;
+    const post = mesh(new THREE.CylinderGeometry(0.12, 0.16, h, 5), wood);
+    post.position.set((i - 3) * 0.34, h / 2, 0);
     g.add(post);
-    const tip = mesh(new THREE.ConeGeometry(0.12, 0.28, 5), wood);
-    tip.position.set((i - 2) * 0.38, h + 0.1, 0);
+    const tip = mesh(new THREE.ConeGeometry(0.15, 0.38, 5), wood);
+    tip.position.set((i - 3) * 0.34, h + 0.16, 0);
     g.add(tip);
   }
-  const rail = mesh(new THREE.BoxGeometry(1.9, 0.1, 0.1), wood);
-  rail.position.set(0, 0.85, 0.08);
+  const rail = mesh(new THREE.BoxGeometry(2.3, 0.1, 0.1), wood);
+  rail.position.set(0, 0.96, 0.12);
   g.add(rail);
   if (reinforced) {
-    const rail2 = mesh(new THREE.BoxGeometry(1.9, 0.1, 0.1), wood);
-    rail2.position.set(0, 1.25, 0.08);
+    const rail2 = mesh(new THREE.BoxGeometry(2.3, 0.1, 0.1), wood);
+    rail2.position.set(0, 1.4, 0.12);
     g.add(rail2);
   }
   return g;
 }
 
+export function makeGate(): THREE.Group {
+  const g = new THREE.Group();
+  const wood = mat(0x6a4424);
+  const postL = mesh(new THREE.CylinderGeometry(0.14, 0.17, 2.15, 5), wood);
+  postL.position.set(-0.95, 1.08, 0);
+  g.add(postL);
+  const postR = mesh(new THREE.CylinderGeometry(0.14, 0.17, 2.15, 5), wood);
+  postR.position.set(0.95, 1.08, 0);
+  g.add(postR);
+  const bar = mesh(new THREE.BoxGeometry(1.9, 0.12, 0.1), wood);
+  bar.position.set(0, 1.28, 0.06);
+  g.add(bar);
+  const bar2 = mesh(new THREE.BoxGeometry(1.9, 0.12, 0.1), wood);
+  bar2.position.set(0, 0.6, 0.06);
+  g.add(bar2);
+  const brace = mesh(new THREE.BoxGeometry(1.8, 0.08, 0.08), wood);
+  brace.position.set(0, 0.94, 0.08);
+  brace.rotation.z = 0.55;
+  g.add(brace);
+  return g;
+}
+
 export function makeTrap(armed: boolean): THREE.Group {
   const g = new THREE.Group();
-  const steel = mat(0x8a929c, { metalness: 0.55, roughness: 0.35 });
-  const ring = mesh(new THREE.TorusGeometry(0.42, 0.05, 6, 12), steel);
+  const steel = mat(0x9aa2ac, { metalness: 0.58, roughness: 0.32 });
+  const ring = mesh(new THREE.TorusGeometry(0.48, 0.055, 6, 14), steel);
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.06;
   g.add(ring);
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    const tooth = mesh(new THREE.ConeGeometry(0.05, 0.22, 4), steel);
-    tooth.position.set(Math.cos(a) * 0.32, armed ? 0.16 : 0.08, Math.sin(a) * 0.32);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const tooth = mesh(new THREE.ConeGeometry(0.05, 0.26, 4), steel);
+    tooth.position.set(Math.cos(a) * 0.36, armed ? 0.2 : 0.08, Math.sin(a) * 0.36);
     tooth.rotation.z = armed ? Math.cos(a) * 0.9 : Math.PI / 2;
     tooth.rotation.x = armed ? Math.sin(a) * 0.9 : 0;
     g.add(tooth);
@@ -269,68 +478,96 @@ export function makeTrap(armed: boolean): THREE.Group {
 
 export function makeLantern(): { group: THREE.Group; light: THREE.PointLight } {
   const group = new THREE.Group();
-  const post = mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.1, 6), mat(0x5a3c24));
-  post.position.y = 1.05;
+  const post = mesh(new THREE.CylinderGeometry(0.08, 0.12, 2.45, 6), mat(0x5a3c24));
+  post.position.y = 1.22;
   group.add(post);
-  const arm = mesh(new THREE.BoxGeometry(0.5, 0.07, 0.07), mat(0x5a3c24));
-  arm.position.set(0.2, 2.05, 0);
+  const arm = mesh(new THREE.BoxGeometry(0.68, 0.08, 0.08), mat(0x5a3c24));
+  arm.position.set(0.28, 2.36, 0);
   group.add(arm);
+  const hook = mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.18, 5), mat(0x8a929c, { metalness: 0.4 }));
+  hook.position.set(0.54, 2.22, 0);
+  group.add(hook);
   const lamp = mesh(
-    new THREE.BoxGeometry(0.28, 0.36, 0.28),
-    mat(0xffc56a, { emissive: 0xffb040, emissiveIntensity: 1.3, roughness: 0.35 }),
+    new THREE.BoxGeometry(0.34, 0.46, 0.34),
+    mat(0xffc56a, { emissive: 0xffb040, emissiveIntensity: 1.85, roughness: 0.3 }),
     false,
     false,
   );
-  lamp.position.set(0.42, 1.82, 0);
+  lamp.position.set(0.54, 1.96, 0);
   group.add(lamp);
-  const light = new THREE.PointLight(0xffb060, 3.2, 12, 1.8);
-  light.position.set(0.42, 1.85, 0);
+  const cap = mesh(new THREE.ConeGeometry(0.24, 0.16, 4), mat(0x3a2818), false, false);
+  cap.position.set(0.54, 2.24, 0);
+  group.add(cap);
+  const glow = new THREE.Mesh(
+    new THREE.CircleGeometry(3.8, 22),
+    new THREE.MeshBasicMaterial({ color: 0xffb060, transparent: true, opacity: 0.16, depthWrite: false }),
+  );
+  glow.rotation.x = -Math.PI / 2;
+  glow.position.y = 0.05;
+  group.add(glow);
+  const light = new THREE.PointLight(0xffb060, 5.6, 16, 1.5);
+  light.position.set(0.54, 2.02, 0);
   group.add(light);
   return { group, light };
 }
 
 export function makeLogPile(): THREE.Group {
   const g = new THREE.Group();
-  for (let i = 0; i < 6; i++) {
-    const log = mesh(new THREE.CylinderGeometry(0.1, 0.12, 1.3, 6), mat(0x6a4428));
-    log.rotation.z = Math.PI / 2;
-    log.position.set((i % 3) * 0.22 - 0.22, 0.12 + Math.floor(i / 3) * 0.2, 0);
-    g.add(log);
+  for (let row = 0; row < 3; row++) {
+    const count = row === 2 ? 2 : 3;
+    for (let i = 0; i < count; i++) {
+      const log = mesh(new THREE.CylinderGeometry(0.13, 0.15, 1.5, 6), mat(row === 1 ? 0x5a3a22 : 0x6e4828));
+      log.rotation.z = Math.PI / 2;
+      log.position.set((i - (count - 1) / 2) * 0.28, 0.15 + row * 0.26, 0);
+      g.add(log);
+      const end = mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.045, 6), mat(0xd0aa72), false, true);
+      end.rotation.z = Math.PI / 2;
+      end.position.set((i - (count - 1) / 2) * 0.28, 0.15 + row * 0.26, 0.76);
+      g.add(end);
+    }
   }
   return g;
 }
 
 export function makeWorkbench(): THREE.Group {
   const g = new THREE.Group();
-  const top = mesh(new THREE.BoxGeometry(1.6, 0.1, 0.8), mat(0x6a4428));
-  top.position.y = 0.85;
+  const top = mesh(new THREE.BoxGeometry(1.9, 0.12, 0.95), mat(0x7a4e2c));
+  top.position.y = 0.94;
   g.add(top);
-  for (const x of [-0.65, 0.65]) {
-    const leg = mesh(new THREE.BoxGeometry(0.1, 0.85, 0.1), mat(0x4a301c));
-    leg.position.set(x, 0.42, 0.28);
-    g.add(leg);
-    const leg2 = mesh(new THREE.BoxGeometry(0.1, 0.85, 0.1), mat(0x4a301c));
-    leg2.position.set(x, 0.42, -0.28);
-    g.add(leg2);
+  for (const x of [-0.76, 0.76]) {
+    for (const z of [-0.34, 0.34]) {
+      const leg = mesh(new THREE.BoxGeometry(0.12, 0.94, 0.12), mat(0x4a301c));
+      leg.position.set(x, 0.47, z);
+      g.add(leg);
+    }
   }
+  const tool = mesh(new THREE.BoxGeometry(0.34, 0.06, 0.12), mat(0x9aa2ac, { metalness: 0.45 }));
+  tool.position.set(0.34, 1.04, 0.1);
+  g.add(tool);
+  const block = mesh(new THREE.BoxGeometry(0.3, 0.16, 0.22), mat(0x5a3c24));
+  block.position.set(-0.42, 1.08, -0.1);
+  g.add(block);
+  const hide = mesh(new THREE.BoxGeometry(0.4, 0.04, 0.28), mat(0x8a6a48));
+  hide.position.set(0.1, 1.02, -0.22);
+  g.add(hide);
   return g;
 }
 
 export function makeDryingRack(): THREE.Group {
   const g = new THREE.Group();
-  const postL = mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.8, 5), mat(0x5a3c24));
-  postL.position.set(-0.8, 0.9, 0);
+  const postL = mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.05, 5), mat(0x5a3c24));
+  postL.position.set(-0.95, 1.02, 0);
   g.add(postL);
-  const postR = mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.8, 5), mat(0x5a3c24));
-  postR.position.set(0.8, 0.9, 0);
+  const postR = mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.05, 5), mat(0x5a3c24));
+  postR.position.set(0.95, 1.02, 0);
   g.add(postR);
-  const bar = mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.7, 5), mat(0x5a3c24));
+  const bar = mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.0, 5), mat(0x5a3c24));
   bar.rotation.z = Math.PI / 2;
-  bar.position.y = 1.7;
+  bar.position.y = 1.92;
   g.add(bar);
   for (let i = 0; i < 3; i++) {
-    const pelt = mesh(new THREE.BoxGeometry(0.38, 0.55, 0.04), mat(0x8a6a48));
-    pelt.position.set(-0.45 + i * 0.45, 1.35, 0);
+    const pelt = mesh(new THREE.BoxGeometry(0.44, 0.68, 0.05), mat(i === 1 ? 0x9a7854 : 0x8a6a48));
+    pelt.position.set(-0.52 + i * 0.52, 1.5, 0);
     g.add(pelt);
   }
   return g;
@@ -338,20 +575,20 @@ export function makeDryingRack(): THREE.Group {
 
 export function makeSled(): THREE.Group {
   const g = new THREE.Group();
-  const bed = mesh(new THREE.BoxGeometry(1.8, 0.12, 1.0), mat(0x5a3c24));
-  bed.position.y = 0.28;
+  const bed = mesh(new THREE.BoxGeometry(2.05, 0.12, 1.12), mat(0x5a3c24));
+  bed.position.y = 0.32;
   g.add(bed);
-  const runnerL = mesh(new THREE.BoxGeometry(2.0, 0.08, 0.08), mat(0x4a301c));
-  runnerL.position.set(0, 0.08, 0.42);
+  const runnerL = mesh(new THREE.BoxGeometry(2.25, 0.08, 0.08), mat(0x4a301c));
+  runnerL.position.set(0, 0.08, 0.46);
   g.add(runnerL);
-  const runnerR = mesh(new THREE.BoxGeometry(2.0, 0.08, 0.08), mat(0x4a301c));
-  runnerR.position.set(0, 0.08, -0.42);
+  const runnerR = mesh(new THREE.BoxGeometry(2.25, 0.08, 0.08), mat(0x4a301c));
+  runnerR.position.set(0, 0.08, -0.46);
   g.add(runnerR);
-  const crate = mesh(new THREE.BoxGeometry(0.6, 0.4, 0.5), mat(0x7a5430));
-  crate.position.set(-0.3, 0.54, 0);
+  const crate = mesh(new THREE.BoxGeometry(0.66, 0.44, 0.54), mat(0x7a5430));
+  crate.position.set(-0.32, 0.58, 0);
   g.add(crate);
-  const crate2 = mesh(new THREE.BoxGeometry(0.45, 0.32, 0.4), mat(0x6a727c));
-  crate2.position.set(0.4, 0.5, 0.1);
+  const crate2 = mesh(new THREE.BoxGeometry(0.5, 0.36, 0.44), mat(0x6a727c));
+  crate2.position.set(0.46, 0.54, 0.1);
   g.add(crate2);
   return g;
 }
@@ -365,66 +602,113 @@ export function makePlayer(): {
   cloak: THREE.Mesh;
 } {
   const group = new THREE.Group();
-  const fur = mat(0x6a5848);
-  const cloth = mat(0x3a4048);
-  const skin = mat(0xc4a07a);
-  const legs = mesh(new THREE.BoxGeometry(0.38, 0.55, 0.28), cloth);
-  legs.position.y = 0.38;
+  const fur = mat(0xa88868);
+  const cloth = mat(0x2a3844);
+  const skin = mat(0xd8b892);
+  const boot = mat(0x241c16);
+  const bootL = mesh(new THREE.BoxGeometry(0.24, 0.2, 0.36), boot);
+  bootL.position.set(-0.16, 0.1, 0.06);
+  group.add(bootL);
+  const bootR = mesh(new THREE.BoxGeometry(0.24, 0.2, 0.36), boot);
+  bootR.position.set(0.16, 0.1, 0.06);
+  group.add(bootR);
+  const legs = mesh(new THREE.BoxGeometry(0.56, 0.62, 0.38), cloth);
+  legs.position.y = 0.46;
   group.add(legs);
-  const torso = mesh(new THREE.BoxGeometry(0.5, 0.55, 0.34), fur);
-  torso.position.y = 0.9;
+  const torso = mesh(new THREE.BoxGeometry(0.78, 0.7, 0.5), mat(0x3e342c));
+  torso.position.y = 1.05;
   group.add(torso);
-  const cloak = mesh(new THREE.BoxGeometry(0.62, 0.7, 0.42), mat(0x8a7058));
-  cloak.position.y = 0.88;
+  const collar = mesh(new THREE.IcosahedronGeometry(0.42, 0), mat(0xe0c8a4));
+  collar.position.y = 1.42;
+  collar.scale.set(1.35, 0.55, 1.15);
+  group.add(collar);
+  const cloak = mesh(new THREE.BoxGeometry(1.05, 1.12, 0.7), mat(0xc8a880));
+  cloak.position.y = 1.02;
   cloak.visible = false;
   group.add(cloak);
-  const head = mesh(new THREE.BoxGeometry(0.28, 0.28, 0.28), skin);
-  head.position.y = 1.32;
+  const head = mesh(new THREE.BoxGeometry(0.3, 0.28, 0.28), skin);
+  head.position.set(0, 1.52, 0.08);
   group.add(head);
-  const hood = mesh(new THREE.BoxGeometry(0.36, 0.22, 0.36), fur);
-  hood.position.y = 1.46;
+  const hood = mesh(new THREE.IcosahedronGeometry(0.52, 0), mat(0xc8a880));
+  hood.position.set(0, 1.84, -0.02);
+  hood.scale.set(1.28, 1.12, 1.22);
   group.add(hood);
-  const armL = mesh(new THREE.BoxGeometry(0.14, 0.42, 0.14), fur);
-  armL.position.set(-0.34, 0.88, 0);
+  const hoodPeak = mesh(new THREE.ConeGeometry(0.22, 0.34, 5), mat(0xd8bc98));
+  hoodPeak.position.set(0, 2.28, -0.06);
+  group.add(hoodPeak);
+  const hoodRim = mesh(new THREE.TorusGeometry(0.28, 0.09, 5, 8), mat(0xf4e2c8));
+  hoodRim.position.set(0, 1.58, 0.2);
+  hoodRim.rotation.x = 0.85;
+  group.add(hoodRim);
+  const face = mesh(new THREE.BoxGeometry(0.22, 0.16, 0.08), skin);
+  face.position.set(0, 1.5, 0.26);
+  group.add(face);
+  const hoodBack = mesh(new THREE.IcosahedronGeometry(0.28, 0), mat(0x8a6c50));
+  hoodBack.position.set(0, 1.62, -0.34);
+  hoodBack.scale.set(1.2, 0.9, 0.8);
+  group.add(hoodBack);
+  const furL = mesh(new THREE.IcosahedronGeometry(0.2, 0), mat(0xd8bc98));
+  furL.position.set(-0.5, 1.32, 0.02);
+  furL.scale.set(1.1, 0.9, 1);
+  group.add(furL);
+  const furR = mesh(new THREE.IcosahedronGeometry(0.2, 0), mat(0xd8bc98));
+  furR.position.set(0.5, 1.32, 0.02);
+  furR.scale.set(1.1, 0.9, 1);
+  group.add(furR);
+  const pack = mesh(new THREE.BoxGeometry(0.42, 0.5, 0.24), mat(0x5a4636));
+  pack.position.set(0, 1.1, -0.38);
+  group.add(pack);
+  const armL = mesh(new THREE.BoxGeometry(0.2, 0.58, 0.2), fur);
+  armL.position.set(-0.52, 0.98, 0.02);
   group.add(armL);
-  const armR = mesh(new THREE.BoxGeometry(0.14, 0.42, 0.14), fur);
-  armR.position.set(0.34, 0.88, 0.05);
+  const armR = mesh(new THREE.BoxGeometry(0.2, 0.58, 0.2), fur);
+  armR.position.set(0.54, 0.98, 0.1);
   group.add(armR);
+  const hand = mesh(new THREE.BoxGeometry(0.14, 0.12, 0.14), skin);
+  hand.position.set(0.56, 0.66, 0.2);
+  group.add(hand);
 
   const axe = new THREE.Group();
-  const haft = mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.7, 5), mat(0x5a3c24));
-  haft.position.y = 0.2;
+  const haft = mesh(new THREE.CylinderGeometry(0.042, 0.052, 1.22, 5), mat(0x6a4428));
+  haft.position.y = 0.36;
   axe.add(haft);
-  const headAxe = mesh(new THREE.BoxGeometry(0.28, 0.16, 0.06), mat(0x9aa2ac, { metalness: 0.5, roughness: 0.35 }));
-  headAxe.position.set(0.1, 0.5, 0);
+  const headAxe = mesh(new THREE.BoxGeometry(0.56, 0.3, 0.12), mat(0xc8d0d8, { metalness: 0.52, roughness: 0.28 }));
+  headAxe.position.set(0.2, 0.88, 0);
   axe.add(headAxe);
-  axe.position.set(0.38, 0.7, 0.18);
+  const bit = mesh(new THREE.BoxGeometry(0.14, 0.34, 0.08), mat(0xeef4f8, { metalness: 0.58, roughness: 0.22 }));
+  bit.position.set(0.48, 0.88, 0);
+  axe.add(bit);
+  axe.position.set(0.62, 0.7, 0.34);
+  axe.rotation.z = -0.38;
   group.add(axe);
 
   const bow = new THREE.Group();
-  const limb = mesh(new THREE.TorusGeometry(0.32, 0.025, 5, 10, Math.PI), mat(0x6a4428));
+  const limb = mesh(new THREE.TorusGeometry(0.4, 0.032, 5, 12, Math.PI), mat(0x6a4428));
   limb.rotation.z = Math.PI / 2;
   bow.add(limb);
-  bow.position.set(0.4, 0.95, 0.1);
+  const string = mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.78, 4), mat(0xd8c8a8), false, false);
+  string.position.x = 0.02;
+  bow.add(string);
+  bow.position.set(0.5, 1.04, 0.14);
   bow.visible = false;
   group.add(bow);
 
   const torch = new THREE.Group();
-  const stick = mesh(new THREE.CylinderGeometry(0.03, 0.035, 0.55, 5), mat(0x5a3c24));
-  stick.position.y = 0.15;
+  const stick = mesh(new THREE.CylinderGeometry(0.032, 0.042, 0.68, 5), mat(0x5a3c24));
+  stick.position.y = 0.18;
   torch.add(stick);
   const fire = mesh(
-    new THREE.ConeGeometry(0.1, 0.28, 5),
-    mat(0xff9a32, { emissive: 0xff7a22, emissiveIntensity: 1.5 }),
+    new THREE.ConeGeometry(0.13, 0.36, 5),
+    mat(0xff9a32, { emissive: 0xff7a22, emissiveIntensity: 1.8 }),
     false,
     false,
   );
-  fire.position.y = 0.5;
+  fire.position.y = 0.58;
   torch.add(fire);
-  const torchLight = new THREE.PointLight(0xff9a40, 2.4, 10, 1.8);
-  torchLight.position.y = 0.55;
+  const torchLight = new THREE.PointLight(0xff9a40, 3.2, 13, 1.6);
+  torchLight.position.y = 0.64;
   torch.add(torchLight);
-  torch.position.set(0.4, 0.85, 0.15);
+  torch.position.set(0.5, 0.92, 0.2);
   torch.visible = false;
   group.add(torch);
 
@@ -433,33 +717,59 @@ export function makePlayer(): {
 
 export function makeDeer(): THREE.Group {
   const g = new THREE.Group();
-  const hide = mat(0x8a6238);
-  const body = mesh(new THREE.BoxGeometry(0.42, 0.38, 0.95), hide);
-  body.position.y = 0.72;
+  const hide = mat(0xa87440);
+  const body = mesh(new THREE.BoxGeometry(0.56, 0.48, 1.22), hide);
+  body.position.y = 0.88;
   g.add(body);
-  const neck = mesh(new THREE.BoxGeometry(0.18, 0.38, 0.18), hide);
-  neck.position.set(0, 0.95, 0.42);
-  neck.rotation.x = -0.4;
+  const chest = mesh(new THREE.BoxGeometry(0.5, 0.4, 0.36), mat(0xb88850));
+  chest.position.set(0, 0.86, 0.42);
+  g.add(chest);
+  const neck = mesh(new THREE.BoxGeometry(0.24, 0.5, 0.24), hide);
+  neck.position.set(0, 1.16, 0.54);
+  neck.rotation.x = -0.42;
   g.add(neck);
-  const head = mesh(new THREE.BoxGeometry(0.2, 0.18, 0.32), hide);
-  head.position.set(0, 1.12, 0.62);
+  const head = mesh(new THREE.BoxGeometry(0.26, 0.24, 0.42), hide);
+  head.position.set(0, 1.38, 0.8);
   g.add(head);
-  const antlerL = mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.45, 4), mat(0xc4b090));
-  antlerL.position.set(-0.1, 1.38, 0.55);
-  antlerL.rotation.z = 0.4;
+  const snout = mesh(new THREE.BoxGeometry(0.16, 0.14, 0.18), mat(0x6a4a2c));
+  snout.position.set(0, 1.3, 1.04);
+  g.add(snout);
+  const tail = mesh(new THREE.BoxGeometry(0.12, 0.16, 0.2), mat(0xf4eee4));
+  tail.position.set(0, 0.98, -0.68);
+  g.add(tail);
+  const antlerMat = mat(0xd0bc98);
+  const antlerL = mesh(new THREE.CylinderGeometry(0.03, 0.038, 0.68, 4), antlerMat);
+  antlerL.position.set(-0.14, 1.72, 0.68);
+  antlerL.rotation.z = 0.48;
   g.add(antlerL);
-  const antlerR = mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.45, 4), mat(0xc4b090));
-  antlerR.position.set(0.1, 1.38, 0.55);
-  antlerR.rotation.z = -0.4;
+  const antlerR = mesh(new THREE.CylinderGeometry(0.03, 0.038, 0.68, 4), antlerMat);
+  antlerR.position.set(0.14, 1.72, 0.68);
+  antlerR.rotation.z = -0.48;
   g.add(antlerR);
+  const tineL = mesh(new THREE.CylinderGeometry(0.02, 0.026, 0.32, 4), antlerMat);
+  tineL.position.set(-0.32, 1.88, 0.62);
+  tineL.rotation.z = 1.15;
+  g.add(tineL);
+  const tineR = mesh(new THREE.CylinderGeometry(0.02, 0.026, 0.32, 4), antlerMat);
+  tineR.position.set(0.32, 1.88, 0.62);
+  tineR.rotation.z = -1.15;
+  g.add(tineR);
+  const tineL2 = mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.22, 4), antlerMat);
+  tineL2.position.set(-0.22, 1.92, 0.78);
+  tineL2.rotation.x = 0.6;
+  g.add(tineL2);
+  const tineR2 = mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.22, 4), antlerMat);
+  tineR2.position.set(0.22, 1.92, 0.78);
+  tineR2.rotation.x = 0.6;
+  g.add(tineR2);
   for (const [x, z] of [
-    [-0.14, 0.28],
-    [0.14, 0.28],
-    [-0.14, -0.28],
-    [0.14, -0.28],
+    [-0.18, 0.38],
+    [0.18, 0.38],
+    [-0.18, -0.38],
+    [0.18, -0.38],
   ] as const) {
-    const leg = mesh(new THREE.BoxGeometry(0.08, 0.5, 0.08), hide);
-    leg.position.set(x, 0.28, z);
+    const leg = mesh(new THREE.BoxGeometry(0.11, 0.62, 0.11), hide);
+    leg.position.set(x, 0.32, z);
     g.add(leg);
   }
   return g;
@@ -467,42 +777,45 @@ export function makeDeer(): THREE.Group {
 
 export function makeWolf(): THREE.Group {
   const g = new THREE.Group();
-  const fur = mat(0x2c3138);
-  const body = mesh(new THREE.BoxGeometry(0.32, 0.28, 0.78), fur);
-  body.position.y = 0.42;
+  const fur = mat(0x161c26);
+  const body = mesh(new THREE.BoxGeometry(0.56, 0.44, 1.22), fur);
+  body.position.y = 0.58;
   g.add(body);
-  const head = mesh(new THREE.BoxGeometry(0.22, 0.2, 0.32), fur);
-  head.position.set(0, 0.5, 0.48);
+  const ruff = mesh(new THREE.BoxGeometry(0.6, 0.3, 0.36), mat(0x2c343e));
+  ruff.position.set(0, 0.72, 0.36);
+  g.add(ruff);
+  const head = mesh(new THREE.BoxGeometry(0.34, 0.3, 0.46), fur);
+  head.position.set(0, 0.7, 0.7);
   g.add(head);
-  const snout = mesh(new THREE.BoxGeometry(0.12, 0.1, 0.16), mat(0x3a4048));
-  snout.position.set(0, 0.44, 0.68);
+  const snout = mesh(new THREE.BoxGeometry(0.18, 0.15, 0.28), mat(0x2a3138));
+  snout.position.set(0, 0.6, 0.98);
   g.add(snout);
-  const earL = mesh(new THREE.ConeGeometry(0.06, 0.14, 4), fur);
-  earL.position.set(-0.08, 0.66, 0.42);
+  const earL = mesh(new THREE.ConeGeometry(0.1, 0.26, 4), fur);
+  earL.position.set(-0.11, 0.94, 0.6);
   g.add(earL);
-  const earR = mesh(new THREE.ConeGeometry(0.06, 0.14, 4), fur);
-  earR.position.set(0.08, 0.66, 0.42);
+  const earR = mesh(new THREE.ConeGeometry(0.1, 0.26, 4), fur);
+  earR.position.set(0.11, 0.94, 0.6);
   g.add(earR);
-  const tail = mesh(new THREE.BoxGeometry(0.08, 0.08, 0.32), fur);
-  tail.position.set(0, 0.46, -0.5);
-  tail.rotation.x = 0.4;
+  const tail = mesh(new THREE.BoxGeometry(0.13, 0.13, 0.52), fur);
+  tail.position.set(0, 0.62, -0.76);
+  tail.rotation.x = 0.42;
   g.add(tail);
   for (const [x, z] of [
-    [-0.1, 0.22],
-    [0.1, 0.22],
-    [-0.1, -0.22],
-    [0.1, -0.22],
+    [-0.16, 0.36],
+    [0.16, 0.36],
+    [-0.16, -0.36],
+    [0.16, -0.36],
   ] as const) {
-    const leg = mesh(new THREE.BoxGeometry(0.07, 0.28, 0.07), fur);
-    leg.position.set(x, 0.16, z);
+    const leg = mesh(new THREE.BoxGeometry(0.11, 0.4, 0.11), fur);
+    leg.position.set(x, 0.2, z);
     g.add(leg);
   }
-  const eye = mat(0xffcc66, { emissive: 0xffaa33, emissiveIntensity: 0.8 });
-  const e1 = mesh(new THREE.BoxGeometry(0.04, 0.04, 0.02), eye, false, false);
-  e1.position.set(-0.06, 0.54, 0.64);
+  const eye = mat(0xffe08a, { emissive: 0xffc044, emissiveIntensity: 2.8 });
+  const e1 = mesh(new THREE.BoxGeometry(0.07, 0.07, 0.03), eye, false, false);
+  e1.position.set(-0.09, 0.74, 0.94);
   g.add(e1);
-  const e2 = mesh(new THREE.BoxGeometry(0.04, 0.04, 0.02), eye, false, false);
-  e2.position.set(0.06, 0.54, 0.64);
+  const e2 = mesh(new THREE.BoxGeometry(0.07, 0.07, 0.03), eye, false, false);
+  e2.position.set(0.09, 0.74, 0.94);
   g.add(e2);
   return g;
 }
@@ -510,55 +823,71 @@ export function makeWolf(): THREE.Group {
 export function makeBear(): THREE.Group {
   const g = new THREE.Group();
   const fur = mat(0x5a3a22);
-  const body = mesh(new THREE.BoxGeometry(1.15, 0.85, 1.7), fur);
-  body.position.y = 0.95;
+  const body = mesh(new THREE.BoxGeometry(1.9, 1.32, 2.7), fur);
+  body.position.y = 1.38;
   g.add(body);
-  const hump = mesh(new THREE.BoxGeometry(0.9, 0.4, 0.7), fur);
-  hump.position.set(0, 1.45, 0.15);
+  const hump = mesh(new THREE.BoxGeometry(1.46, 0.7, 1.12), fur);
+  hump.position.set(0, 2.12, 0.22);
   g.add(hump);
-  const head = mesh(new THREE.BoxGeometry(0.55, 0.45, 0.55), fur);
-  head.position.set(0, 1.2, 1.05);
+  const head = mesh(new THREE.BoxGeometry(0.88, 0.68, 0.82), fur);
+  head.position.set(0, 1.7, 1.58);
   g.add(head);
-  const snout = mesh(new THREE.BoxGeometry(0.28, 0.22, 0.28), mat(0x4a301c));
-  snout.position.set(0, 1.08, 1.38);
+  const snout = mesh(new THREE.BoxGeometry(0.42, 0.3, 0.42), mat(0x3e2818));
+  snout.position.set(0, 1.5, 2.04);
   g.add(snout);
-  const earL = mesh(new THREE.SphereGeometry(0.12, 5, 4), fur);
-  earL.position.set(-0.22, 1.48, 0.95);
+  const earL = mesh(new THREE.SphereGeometry(0.18, 5, 4), fur);
+  earL.position.set(-0.34, 2.1, 1.38);
   g.add(earL);
-  const earR = mesh(new THREE.SphereGeometry(0.12, 5, 4), fur);
-  earR.position.set(0.22, 1.48, 0.95);
+  const earR = mesh(new THREE.SphereGeometry(0.18, 5, 4), fur);
+  earR.position.set(0.34, 2.1, 1.38);
   g.add(earR);
+  const eye = mat(0x1a120c, { emissive: 0x4a2810, emissiveIntensity: 0.55 });
+  const e1 = mesh(new THREE.BoxGeometry(0.09, 0.09, 0.04), eye, false, false);
+  e1.position.set(-0.2, 1.78, 2.0);
+  g.add(e1);
+  const e2 = mesh(new THREE.BoxGeometry(0.09, 0.09, 0.04), eye, false, false);
+  e2.position.set(0.2, 1.78, 2.0);
+  g.add(e2);
   for (const [x, z] of [
-    [-0.38, 0.5],
-    [0.38, 0.5],
-    [-0.38, -0.5],
-    [0.38, -0.5],
+    [-0.6, 0.8],
+    [0.6, 0.8],
+    [-0.6, -0.8],
+    [0.6, -0.8],
   ] as const) {
-    const leg = mesh(new THREE.BoxGeometry(0.28, 0.55, 0.28), fur);
-    leg.position.set(x, 0.3, z);
+    const leg = mesh(new THREE.BoxGeometry(0.42, 0.82, 0.42), fur);
+    leg.position.set(x, 0.42, z);
     g.add(leg);
+    const claw = mesh(new THREE.BoxGeometry(0.36, 0.1, 0.18), mat(0x2a1c12));
+    claw.position.set(x, 0.08, z + 0.22);
+    g.add(claw);
   }
   return g;
 }
 
-export function makePickup(kind: "wood" | "pelt" | "meat" | "iron"): THREE.Group {
+export function makePickup(kind: "wood" | "pelt" | "meat" | "iron" | "stone"): THREE.Group {
   const g = new THREE.Group();
   if (kind === "wood") {
-    const log = mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.7, 6), mat(0x6a4428));
-    log.rotation.z = Math.PI / 2;
-    log.position.y = 0.12;
-    g.add(log);
+    for (let i = 0; i < 3; i++) {
+      const log = mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.95, 6), mat(i === 1 ? 0x5a3a22 : 0x6e4828));
+      log.rotation.z = Math.PI / 2;
+      log.position.set((i - 1) * 0.18, 0.14 + (i === 1 ? 0.2 : 0), 0);
+      g.add(log);
+    }
   } else if (kind === "pelt") {
-    const p = mesh(new THREE.BoxGeometry(0.4, 0.06, 0.32), mat(0x8a6a48));
+    const p = mesh(new THREE.BoxGeometry(0.46, 0.06, 0.36), mat(0x8a6a48));
     p.position.y = 0.06;
     g.add(p);
   } else if (kind === "meat") {
-    const m = mesh(new THREE.BoxGeometry(0.28, 0.12, 0.2), mat(0x8a3030));
+    const m = mesh(new THREE.BoxGeometry(0.32, 0.13, 0.24), mat(0x8a3030));
     m.position.y = 0.08;
     g.add(m);
+  } else if (kind === "stone") {
+    const s = mesh(new THREE.IcosahedronGeometry(0.2, 0), mat(0x6d7e8c));
+    s.position.y = 0.18;
+    g.add(s);
   } else {
-    const i = mesh(new THREE.IcosahedronGeometry(0.14, 0), mat(0x8a929c, { metalness: 0.5, roughness: 0.4 }));
-    i.position.y = 0.14;
+    const i = mesh(new THREE.IcosahedronGeometry(0.16, 0), mat(0x8a929c, { metalness: 0.5, roughness: 0.4 }));
+    i.position.y = 0.16;
     g.add(i);
   }
   return g;
@@ -575,4 +904,34 @@ export function makeChoppedLog(): THREE.Mesh {
   log.rotation.z = Math.PI / 2;
   log.position.y = 0.12;
   return log;
+}
+
+export function makeTreeHighlight(): THREE.Mesh {
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(1.2, 1.58, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.95, side: THREE.DoubleSide }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.1;
+  const marker = new THREE.Mesh(
+    new THREE.ConeGeometry(0.18, 0.44, 5),
+    new THREE.MeshBasicMaterial({ color: 0xffd27a }),
+  );
+  marker.position.y = 7.4;
+  marker.rotation.x = Math.PI;
+  ring.add(marker);
+  return ring;
+}
+
+export function makeChip(): THREE.Mesh {
+  return mesh(new THREE.BoxGeometry(0.1, 0.05, 0.14), mat(0xd0aa72), false, false);
+}
+
+export function makeSmokePuff(): THREE.Mesh {
+  return mesh(
+    new THREE.IcosahedronGeometry(0.2, 0),
+    mat(0xd0d8e0, { transparent: true, opacity: 0.48 }).clone(),
+    false,
+    false,
+  );
 }

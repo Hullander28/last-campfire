@@ -1,12 +1,17 @@
 import type { HudSnapshot } from "./types";
 
 const ICONS = {
-  craft: `<svg viewBox="0 0 24 24"><path d="M14 4l6 6-8 8H6v-6z"/><path d="M4 20l4-4"/></svg>`,
-  build: `<svg viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M7 20V10l5-6 5 6v10"/><path d="M10 20v-5h4v5"/></svg>`,
+  craft: `<svg viewBox="0 0 24 24"><path d="M14.5 3.5l6 6-2.2 2.2-6-6z"/><path d="M12.2 7.8L4 16v4h4l8.2-8.2"/></svg>`,
+  build: `<svg viewBox="0 0 24 24"><path d="M14 4l6 6"/><path d="M4 20l8.5-8.5"/><path d="M13 5l6 6-3 3-6-6z"/><path d="M3 21h7"/></svg>`,
   fire: `<svg viewBox="0 0 24 24"><path d="M12 3c2 4 6 6 6 11a6 6 0 1 1-12 0c0-3 2-6 4-8 1 2 2 3 2 3 0-2 0-4 0-6z"/></svg>`,
   traps: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 5v3M12 16v3M5 12h3M16 12h3"/></svg>`,
   rest: `<svg viewBox="0 0 24 24"><path d="M4 12h16v6H4z"/><path d="M6 12V9h5v3"/><path d="M4 18v2M20 18v2"/></svg>`,
   bow: `<svg viewBox="0 0 24 24"><path d="M6 4c8 4 8 12 0 16"/><path d="M6 4l12 8L6 20"/><path d="M18 12h3"/></svg>`,
+  chop: `<svg viewBox="0 0 24 24"><path d="M5 20l8-8"/><path d="M12 4l8 8-3.2 3.2L8.8 7.2z"/><path d="M15 3.5l5.5 5.5"/></svg>`,
+  axes: `<svg viewBox="0 0 24 24"><path d="M4 20l7-7"/><path d="M10 5l7 7-2.4 2.4L7.6 7.4z"/><path d="M20 20l-7-7"/><path d="M14 5l-7 7 2.4 2.4L16.4 7.4z"/></svg>`,
+  sun: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg>`,
+  moon: `<svg viewBox="0 0 24 24"><path d="M15 4.2A8 8 0 1 0 19.8 15 6.4 6.4 0 0 1 15 4.2z"/></svg>`,
+  snow: `<svg viewBox="0 0 24 24"><path d="M12 3v18M5 7.5l14 9M19 7.5l-14 9"/></svg>`,
 };
 
 export class Hud {
@@ -17,8 +22,10 @@ export class Hud {
   onBack: () => void = () => {};
   onRestart: () => void = () => {};
   onMute: () => void = () => {};
-  onAction: (name: "craft" | "build" | "campfire" | "traps" | "fifth") => void = () => {};
+  onAction: (name: "craft" | "build" | "campfire" | "traps" | "fifth" | "chop") => void = () => {};
+  onChopHold: (held: boolean) => void = () => {};
   onCraft: (id: string) => void = () => {};
+  onBuild: (id: string) => void = () => {};
   stick!: HTMLElement;
   knob!: HTMLElement;
 
@@ -38,10 +45,10 @@ export class Hud {
     (this.root.querySelector("#warmthVal") as HTMLElement).textContent = `${Math.round(s.tempF)}°`;
     (this.root.querySelector("#fuelVal") as HTMLElement).textContent = `${s.fuelPips}/${s.fuelMax}`;
 
-    const phaseIcon = s.phase === "day" || s.phase === "dawn" ? "☀" : "☾";
+    const phaseIcon = s.phase === "day" || s.phase === "dawn" ? ICONS.sun : ICONS.moon;
     const phaseName =
       s.phase === "day" ? `Day ${s.day}` : s.phase === "dawn" ? `Dawn ${s.day}` : s.phase === "dusk" ? `Dusk ${s.day}` : `Night ${s.day}`;
-    (this.root.querySelector("#phaseIcon") as HTMLElement).textContent = s.blizzard ? "❄" : phaseIcon;
+    (this.root.querySelector("#phaseIcon") as HTMLElement).innerHTML = s.blizzard ? ICONS.snow : phaseIcon;
     (this.root.querySelector("#phaseLabel") as HTMLElement).textContent = s.blizzard ? `${phaseName}` : phaseName;
     const remain = Math.max(0, Math.ceil(s.phaseRemain));
     let meta = s.phase === "day" || s.phase === "dawn" ? `Dusk in ${remain}s` : `Dawn in ${remain}s`;
@@ -50,7 +57,7 @@ export class Hud {
     (this.root.querySelector("#phaseMeta") as HTMLElement).textContent = meta;
 
     (this.root.querySelector("#inv") as HTMLElement).innerHTML =
-      `<span>Wood ${s.wood}</span><span>Pelts ${s.pelts}</span><span>Meat ${s.rawMeat}</span><span>Cooked ${s.cookedMeat}</span><span>Iron ${s.iron}</span>`;
+      `<span>Wood ${s.wood}</span><span>Stone ${s.stone}</span><span>Pelts ${s.pelts}</span><span>Meat ${s.rawMeat}</span><span>Cooked ${s.cookedMeat}</span><span>Iron ${s.iron}</span>`;
     (this.root.querySelector("#vitals") as HTMLElement).textContent =
       `HP ${Math.round(s.health)}  ·  Hunger ${Math.round(s.hunger)}${s.hasCloak ? "  ·  Fur Cloak" : ""}${s.fireOut ? "  ·  FIRE OUT" : ""}`;
 
@@ -58,11 +65,14 @@ export class Hud {
     fifth.querySelector(".name")!.textContent = s.fifthLabel;
     fifth.querySelector(".circle")!.innerHTML = s.fifthLabel === "Bow" ? ICONS.bow : ICONS.rest;
     (this.root.querySelector("#btnCamp") as HTMLElement).classList.toggle("hot", true);
-    (this.root.querySelector("#btnBuild") as HTMLElement).classList.toggle("hot", s.placeMode === "wall" || s.placeMode === "lantern");
+    (this.root.querySelector("#btnChop") as HTMLElement).classList.toggle("hot", s.chopReady);
+    (this.root.querySelector("#btnBuild") as HTMLElement).classList.toggle("hot", s.buildOpen || !!s.placeMode);
     (this.root.querySelector("#btnTraps") as HTMLElement).classList.toggle("hot", s.placeMode === "trap");
 
     const craft = this.root.querySelector("#craft") as HTMLElement;
     craft.classList.toggle("open", s.craftOpen && s.screen === "play");
+    const build = this.root.querySelector("#build") as HTMLElement;
+    build.classList.toggle("open", s.buildOpen && s.screen === "play");
 
     const prompt = this.root.querySelector("#prompt") as HTMLElement;
     prompt.textContent = s.prompt;
@@ -107,9 +117,19 @@ export class Hud {
     this.root.querySelector("#btnCamp")!.addEventListener("click", () => this.onAction("campfire"));
     this.root.querySelector("#btnTraps")!.addEventListener("click", () => this.onAction("traps"));
     this.root.querySelector("#btnFifth")!.addEventListener("click", () => this.onAction("fifth"));
+    const chopBtn = this.root.querySelector("#btnChop") as HTMLElement;
+    chopBtn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      this.onAction("chop");
+      this.onChopHold(true);
+    });
+    window.addEventListener("pointerup", () => this.onChopHold(false));
     this.root.querySelector("#radial")!.addEventListener("click", () => this.onAction("craft"));
     this.root.querySelectorAll<HTMLButtonElement>("[data-craft]").forEach((btn) => {
       btn.addEventListener("click", () => this.onCraft(btn.dataset.craft!));
+    });
+    this.root.querySelectorAll<HTMLButtonElement>("[data-build]").forEach((btn) => {
+      btn.addEventListener("click", () => this.onBuild(btn.dataset.build!));
     });
   }
 
@@ -118,15 +138,15 @@ export class Hud {
       <div id="playHud">
         <div class="top-left-stack">
           <div class="top-left">
-            <div class="gauge" id="gWarmth"><div class="ring"></div><div class="val" id="warmthVal">72°</div></div>
-            <div class="gauge fuel" id="gFuel"><div class="ring"></div><div class="val" id="fuelVal">3/5</div></div>
+            <div class="gauge" id="gWarmth"><div class="ring"></div><div class="ico">${ICONS.fire}</div><div class="val" id="warmthVal">72°</div></div>
+            <div class="gauge fuel" id="gFuel"><div class="ring"></div><div class="ico">${ICONS.axes}</div><div class="val" id="fuelVal">3/5</div></div>
           </div>
           <div class="inv-strip" id="inv"></div>
           <div class="vitals-mini" id="vitals"></div>
         </div>
         <div class="top-right">
           <div class="day-pill">
-            <div class="icon" id="phaseIcon">☾</div>
+            <div class="icon" id="phaseIcon">${ICONS.moon}</div>
             <div>
               <div class="label" id="phaseLabel">Night 1</div>
               <div class="meta" id="phaseMeta">Storm in 2 nights</div>
@@ -137,6 +157,7 @@ export class Hud {
         <div class="bottom-bar">
           <button class="act" id="btnCraft"><div class="circle">${ICONS.craft}</div><div class="name">Craft</div><div class="bind">L1 / 1</div></button>
           <button class="act" id="btnBuild"><div class="circle">${ICONS.build}</div><div class="name">Build</div><div class="bind">R1 / 2</div></button>
+          <button class="act" id="btnChop"><div class="circle">${ICONS.chop}</div><div class="name">Chop</div><div class="bind">Q / 6</div></button>
           <button class="act hot" id="btnCamp"><div class="circle">${ICONS.fire}</div><div class="name">Campfire</div><div class="bind">X / E</div></button>
           <button class="act" id="btnTraps"><div class="circle">${ICONS.traps}</div><div class="name">Traps</div><div class="bind">□ / 4</div></button>
           <button class="act" id="btnFifth"><div class="circle">${ICONS.rest}</div><div class="name">Rest</div><div class="bind">○ / 5</div></button>
@@ -145,15 +166,23 @@ export class Hud {
         <div class="stick" id="stick"><div class="knob" id="knob"></div></div>
         <div class="craft-panel" id="craft">
           <button class="craft-item" data-craft="cloak"><div class="ico">🧥</div><div><div class="nm">Fur Cloak</div><div class="cost">3 Pelts · halves cold drain</div></div></button>
-          <button class="craft-item" data-craft="trap"><div class="ico">🪤</div><div><div class="nm">Wolf Trap</div><div class="cost">2 Wood + 1 Pelt</div></div></button>
-          <button class="craft-item" data-craft="wall"><div class="ico">🪵</div><div><div class="nm">Reinforced Wall</div><div class="cost">3 Wood · then tap to place</div></div></button>
           <button class="craft-item" data-craft="bow"><div class="ico">🏹</div><div><div class="nm">Recurve Bow</div><div class="cost">3 Wood + 2 Pelts</div></div></button>
           <button class="craft-item" data-craft="torch"><div class="ico">🔥</div><div><div class="nm">Torch</div><div class="cost">1 Wood · portable warmth</div></div></button>
-          <button class="craft-item" data-craft="lantern"><div class="ico">🏮</div><div><div class="nm">Lantern Post</div><div class="cost">2 Wood + 1 Pelt</div></div></button>
           <button class="craft-item" data-craft="axe"><div class="ico">🪓</div><div><div class="nm">Reinforced Axe</div><div class="cost">3 Wood + 1 Iron</div></div></button>
-          <button class="craft-item" data-craft="cabin"><div class="ico">🏠</div><div><div class="nm">Upgrade Cabin</div><div class="cost">8 Wood + 3 Pelts</div></div></button>
           <button class="craft-item" data-craft="cook"><div class="ico">🍖</div><div><div class="nm">Cook Venison</div><div class="cost">1 Raw Meat · near fire</div></div></button>
           <button class="craft-item" data-craft="eat"><div class="ico">🍽</div><div><div class="nm">Eat Cooked Meat</div><div class="cost">Heal + hunger</div></div></button>
+        </div>
+        <div class="craft-panel" id="build">
+          <button class="craft-item" data-build="floor"><div class="ico">🟫</div><div><div class="nm">Wood Flooring</div><div class="cost">2 Wood · tap to lay planks</div></div></button>
+          <button class="craft-item" data-build="cabin"><div class="ico">🏠</div><div><div class="nm">Log Cabin</div><div class="cost">10 Wood + 2 Stone</div></div></button>
+          <button class="craft-item" data-build="upgrade"><div class="ico">🛠</div><div><div class="nm">Upgrade Cabin</div><div class="cost">8 Wood + 3 Pelts</div></div></button>
+          <button class="craft-item" data-build="wall"><div class="ico">🪵</div><div><div class="nm">Palisade Wall</div><div class="cost">3 Wood</div></div></button>
+          <button class="craft-item" data-build="gate"><div class="ico">🚪</div><div><div class="nm">Gate / Barricade</div><div class="cost">4 Wood</div></div></button>
+          <button class="craft-item" data-build="fire"><div class="ico">🔥</div><div><div class="nm">Campfire Upgrade</div><div class="cost">4 Wood + 2 Stone</div></div></button>
+          <button class="craft-item" data-build="lantern"><div class="ico">🏮</div><div><div class="nm">Lantern Post</div><div class="cost">2 Wood + 1 Pelt</div></div></button>
+          <button class="craft-item" data-build="workbench"><div class="ico">🪚</div><div><div class="nm">Workbench</div><div class="cost">4 Wood</div></div></button>
+          <button class="craft-item" data-build="rack"><div class="ico">🧥</div><div><div class="nm">Pelt Rack</div><div class="cost">3 Wood + 1 Pelt</div></div></button>
+          <button class="craft-item" data-build="trap"><div class="ico">🪤</div><div><div class="nm">Bear Trap</div><div class="cost">2 Wood + 1 Pelt</div></div></button>
         </div>
         <div class="prompt" id="prompt"></div>
         <div class="toast" id="toast"></div>
@@ -174,9 +203,9 @@ export class Hud {
         <div class="card">
           <h1 style="font-size:28px;letter-spacing:.08em">CONTROLS</h1>
           <div class="controls-list">
-            <p><b>Phone</b> — left stick to move, tap the wild to aim and act, action buttons to craft, build, stoke, trap, and rest or hunt.</p>
-            <p><b>PC</b> — WASD move, mouse aim, click or Space to chop / shoot / strike, E or F to stoke, cook, loot, and repair. 1 Craft, 2 Build, 4 Traps, 5 Rest/Bow.</p>
-            <p><b>Steam Deck</b> — left stick move, right stick aim, A/X interact, RT/B attack, LB/RB cycle tools, Y crafting.</p>
+            <p><b>Phone</b> — left stick to move, Chop to fell nearby pines, Build to raise the camp from wood, Campfire to stoke.</p>
+            <p><b>PC</b> — WASD move, mouse aim, Q or 6 to chop, click or Space to shoot / strike, E or F to stoke, cook, loot, and repair. 1 Craft, 2 Build, 4 Traps, 5 Rest/Bow.</p>
+            <p><b>Steam Deck</b> — left stick move, right stick aim, A/X interact, RT/B attack, LT chop nearby pines, LB/RB cycle tools, Y crafting.</p>
           </div>
           <div class="row"><button class="primary" id="btnBack">Back</button></div>
         </div>

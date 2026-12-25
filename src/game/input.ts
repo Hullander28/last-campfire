@@ -16,6 +16,8 @@ export interface InputState {
   trapsPressed: boolean;
   fifth: boolean;
   fifthPressed: boolean;
+  chop: boolean;
+  chopPressed: boolean;
   cycleTool: number;
   pointerX: number;
   pointerY: number;
@@ -44,6 +46,8 @@ const empty = (): InputState => ({
   trapsPressed: false,
   fifth: false,
   fifthPressed: false,
+  chop: false,
+  chopPressed: false,
   cycleTool: 0,
   pointerX: 0,
   pointerY: 0,
@@ -57,6 +61,7 @@ const empty = (): InputState => ({
 export class Input {
   state: InputState = empty();
   private keys = new Set<string>();
+  private tapped = new Set<string>();
   private prev = empty();
   private joyId: number | null = null;
   private joyOx = 0;
@@ -103,6 +108,7 @@ export class Input {
     this.state.buildPressed = false;
     this.state.trapsPressed = false;
     this.state.fifthPressed = false;
+    this.state.chopPressed = false;
     this.state.pointerPressed = false;
     this.state.pausePressed = false;
   }
@@ -125,20 +131,24 @@ export class Input {
     this.state.moveX = mx;
     this.state.moveZ = mz;
 
+    const tapped = this.tapped;
     const attack = k.has("Space") || this.state.pointerDown;
     const interact = k.has("KeyE") || k.has("KeyF");
     this.state.attack = attack;
     this.state.interact = interact;
-    this.state.attackPressed = attack && !this.prev.attack;
-    this.state.interactPressed = interact && !this.prev.interact;
+    this.state.attackPressed = (attack && !this.prev.attack) || tapped.has("Space");
+    this.state.interactPressed = (interact && !this.prev.interact) || tapped.has("KeyE") || tapped.has("KeyF");
     this.state.craft = k.has("Digit1") || k.has("KeyC");
     this.state.build = k.has("Digit2") || k.has("KeyB");
     this.state.traps = k.has("Digit4") || k.has("KeyT");
     this.state.fifth = k.has("Digit5") || k.has("KeyR");
-    this.state.craftPressed = this.state.craft && !this.prev.craft;
-    this.state.buildPressed = this.state.build && !this.prev.build;
-    this.state.trapsPressed = this.state.traps && !this.prev.traps;
-    this.state.fifthPressed = this.state.fifth && !this.prev.fifth;
+    this.state.chop = k.has("KeyQ") || k.has("Digit6");
+    this.state.craftPressed = (this.state.craft && !this.prev.craft) || tapped.has("Digit1") || tapped.has("KeyC");
+    this.state.buildPressed = (this.state.build && !this.prev.build) || tapped.has("Digit2") || tapped.has("KeyB");
+    this.state.trapsPressed = (this.state.traps && !this.prev.traps) || tapped.has("Digit4") || tapped.has("KeyT");
+    this.state.fifthPressed = (this.state.fifth && !this.prev.fifth) || tapped.has("Digit5") || tapped.has("KeyR");
+    this.state.chopPressed = (this.state.chop && !this.prev.chop) || tapped.has("KeyQ") || tapped.has("Digit6");
+    this.tapped.clear();
     if (k.has("Digit3")) {
       /* campfire handled as interact near fire via HUD */
     }
@@ -148,7 +158,8 @@ export class Input {
     this.pollGamepad();
   }
 
-  tapAction(name: "craft" | "build" | "campfire" | "traps" | "fifth" | "attack" | "interact"): void {
+  tapAction(name: "craft" | "build" | "campfire" | "traps" | "fifth" | "chop" | "attack" | "interact"): void {
+    if (name === "chop") this.state.chopPressed = true;
     if (name === "craft") this.state.craftPressed = true;
     if (name === "build") this.state.buildPressed = true;
     if (name === "traps") this.state.trapsPressed = true;
@@ -192,18 +203,22 @@ export class Input {
       this.state.interact = true;
       if (!this.prev.interact) this.state.interactPressed = true;
     }
-    if (btn(3) && !this.prev.craft) this.state.craftPressed = true;
-    if (btn(4) && !this.prev.build) this.state.cycleTool = -1;
-    if (btn(5) && !this.prev.traps) this.state.cycleTool = 1;
+    if ((btn(3) || btn(4)) && !this.prev.craft) this.state.craftPressed = true;
+    if (btn(5) && !this.prev.build) this.state.buildPressed = true;
+    const chop = btn(6);
+    if (chop) this.state.chop = true;
+    if (chop && !this.prev.chop) this.state.chopPressed = true;
     if (btn(9)) this.state.pausePressed = true;
-    if (rt || interact || btn(3) || Math.hypot(lx, ly) > 0.18) this.state.usingGamepad = true;
-    this.prev.craft = btn(3);
-    this.prev.build = btn(4);
-    this.prev.traps = btn(5);
+    if (rt || interact || btn(3) || btn(4) || btn(5) || chop || Math.hypot(lx, ly) > 0.18) this.state.usingGamepad = true;
+    this.prev.craft = btn(3) || btn(4);
+    this.prev.build = btn(5);
+    this.prev.traps = btn(2);
+    this.prev.chop = chop;
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
     this.keys.add(e.code);
+    this.tapped.add(e.code);
     if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
   };
 
