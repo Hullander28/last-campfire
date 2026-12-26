@@ -23,6 +23,8 @@ const ICONS = {
   cooked: `<svg viewBox="0 0 24 24"><path d="M6 15c0-4 3-8 8-8 2 3 2 8-1 11-3 2-7 1-7-3z"/><path d="M16 5c1 1 1 2 0 3M19 6c1 1 1 2 0 3"/></svg>`,
   iron: `<svg viewBox="0 0 24 24"><path d="M5 15l3-6h8l3 6-3 4H8z"/></svg>`,
   hunger: `<svg viewBox="0 0 24 24"><path d="M8 4v8a4 4 0 0 0 8 0V4"/><path d="M12 12v8"/></svg>`,
+  stalk: `<svg viewBox="0 0 24 24"><path d="M12 4.2c1.6 0 2.8 1.3 2.8 2.8S13.6 9.8 12 9.8 9.2 8.5 9.2 7 10.4 4.2 12 4.2z"/><path d="M7.2 20.2c.4-4.2 2.2-6.4 4.8-6.4s4.4 2.2 4.8 6.4"/><path d="M8.4 13.6L6 16.8M15.6 13.6L18 16.8"/></svg>`,
+  jerky: `<svg viewBox="0 0 24 24"><path d="M7 6.5h10v11H7z"/><path d="M9 9h6M9 12h6M9 15h6"/></svg>`,
 };
 
 export class Hud {
@@ -38,6 +40,7 @@ export class Hud {
   onAttackHold: (held: boolean) => void = () => {};
   onCraft: (id: string) => void = () => {};
   onBuild: (id: string) => void = () => {};
+  onChest: (id: string) => void = () => {};
   onCloseDrawers: () => void = () => {};
   onRotatePlace: (dir: number) => void = () => {};
   onConfirmPlace: () => void = () => {};
@@ -77,23 +80,56 @@ export class Hud {
     (this.root.querySelector("#phaseLabel") as HTMLElement).textContent = s.blizzard ? `${phaseName}` : phaseName;
     const remain = Math.max(0, Math.ceil(s.phaseRemain));
     let meta = s.phase === "day" || s.phase === "dawn" ? `Dusk in ${remain}s` : `Dawn in ${remain}s`;
-    if (s.blizzard) meta = "Blizzard Active";
+    if (s.nightEvent === "blizzard" && (s.phase === "night" || s.phase === "dusk")) meta = "Whiteout";
+    else if (s.nightEvent === "bloodmoon" && (s.phase === "night" || s.phase === "dusk")) meta = "Blood Moon";
+    else if (s.nightEvent === "grizzly" && (s.phase === "night" || s.phase === "dusk")) meta = "Grizzly Hunt";
+    else if (s.blizzard) meta = "Blizzard Active";
     else if (s.phase === "night" || s.phase === "dusk") meta = s.nightsUntilStorm <= 0 ? "Storm tonight" : `Storm in ${s.nightsUntilStorm} night${s.nightsUntilStorm === 1 ? "" : "s"}`;
     (this.root.querySelector("#phaseMeta") as HTMLElement).textContent = meta;
 
-    (this.root.querySelector("#inv") as HTMLElement).innerHTML = [
+    const invItems: [string, string, number, string][] = [
       ["wood", ICONS.wood, s.wood, "Wood"],
       ["stone", ICONS.stone, s.stone, "Stone"],
       ["pelt", ICONS.pelt, s.pelts, "Pelts"],
       ["meat", ICONS.meat, s.rawMeat, "Meat"],
-      ["cooked", ICONS.cooked, s.cookedMeat, "Cooked"],
+      ["cooked", ICONS.cooked, s.cookedMeat, "Roasted"],
       ["iron", ICONS.iron, s.iron, "Iron"],
-    ]
+    ];
+    if (s.jerky > 0) invItems.push(["jerky", ICONS.jerky, s.jerky, "Jerky"]);
+    if (s.hardwood > 0) invItems.push(["wood", ICONS.wood, s.hardwood, "Hardwood"]);
+    if (s.flint > 0) invItems.push(["stone", ICONS.stone, s.flint, "Flint"]);
+    (this.root.querySelector("#inv") as HTMLElement).innerHTML = invItems
       .map(
         ([kind, icon, value, label]) =>
           `<span class="res ${kind}" title="${label}"><i>${icon}</i><b>${value}</b></span>`,
       )
       .join("");
+
+    const compass = this.root.querySelector("#compass") as HTMLElement;
+    const heading = s.heading;
+    compass.innerHTML =
+      `<span class="compass-n">N</span>` +
+      s.compass
+        .map((pip) => {
+          let rel = pip.bearing - heading;
+          while (rel > Math.PI) rel -= Math.PI * 2;
+          while (rel < -Math.PI) rel += Math.PI * 2;
+          const x = 50 + (rel / Math.PI) * 46;
+          if (x < 6 || x > 94) return "";
+          return `<span class="pip ${pip.id}" style="left:${x.toFixed(1)}%" title="${pip.label}">${pip.label}</span>`;
+        })
+        .join("");
+
+    const banner = this.root.querySelector("#duskBanner") as HTMLElement;
+    banner.textContent = s.duskBanner;
+    banner.classList.toggle("show", !!s.duskBanner && s.screen === "play");
+    banner.classList.toggle("blood", s.nightEvent === "bloodmoon");
+    banner.classList.toggle("grizzly", s.nightEvent === "grizzly");
+
+    const charge = this.root.querySelector("#bowCharge") as HTMLElement;
+    const charging = s.tool === "bow" && s.bowCharge > 0.04 && s.screen === "play";
+    charge.classList.toggle("show", charging);
+    charge.style.setProperty("--p", `${Math.round(Math.min(1, s.bowCharge) * 100)}%`);
     const alert = this.root.querySelector("#alert") as HTMLElement;
     alert.textContent = s.fireOut ? "FIRE OUT" : "";
     alert.classList.toggle("show", s.fireOut);
@@ -109,16 +145,47 @@ export class Hud {
     (this.root.querySelector("#btnBuild") as HTMLElement).classList.toggle("hot", s.buildOpen || !!s.placeMode);
     (this.root.querySelector("#btnCraft") as HTMLElement).classList.toggle("hot", s.craftOpen);
     (this.root.querySelector("#btnAttack") as HTMLElement).classList.toggle("hot", s.tool === "bow");
+    (this.root.querySelector("#btnStalk") as HTMLElement).classList.toggle("hot", s.stalking);
 
     const craftOpen = s.craftOpen && s.screen === "play";
     const buildOpen = s.buildOpen && s.screen === "play";
+    const chestOpen = s.chestOpen && s.screen === "play";
     const placing = s.placing && s.screen === "play";
     (this.root.querySelector("#craft") as HTMLElement).classList.toggle("open", craftOpen);
     (this.root.querySelector("#build") as HTMLElement).classList.toggle("open", buildOpen);
-    (this.root.querySelector("#drawerBackdrop") as HTMLElement).classList.toggle("show", craftOpen || buildOpen);
+    (this.root.querySelector("#chest") as HTMLElement).classList.toggle("open", chestOpen);
+    (this.root.querySelector("#drawerBackdrop") as HTMLElement).classList.toggle("show", craftOpen || buildOpen || chestOpen);
     (this.root.querySelector("#placeBar") as HTMLElement).classList.toggle("show", placing);
-    this.root.classList.toggle("drawer-open", craftOpen || buildOpen);
+    this.root.classList.toggle("drawer-open", craftOpen || buildOpen || chestOpen);
     this.root.classList.toggle("placing", placing);
+    this.root.classList.toggle("stalking", s.stalking);
+    this.root.classList.toggle("blood-moon", s.nightEvent === "bloodmoon" && (s.phase === "night" || s.phase === "dusk"));
+    this.root.classList.toggle("whiteout", s.nightEvent === "blizzard" && (s.phase === "night" || s.phase === "dusk"));
+
+    if (chestOpen && s.chest) {
+      const body = this.root.querySelector("#chestBody") as HTMLElement;
+      const rows: [string, string, number, number][] = [
+        ["wood", "Wood", s.wood, s.chest.wood],
+        ["stone", "Stone", s.stone, s.chest.stone],
+        ["iron", "Iron", s.iron, s.chest.iron],
+        ["pelts", "Pelts", s.pelts, s.chest.pelts],
+        ["rawMeat", "Raw Meat", s.rawMeat, s.chest.rawMeat],
+        ["cookedMeat", "Roasted", s.cookedMeat, s.chest.cookedMeat],
+        ["jerky", "Jerky", s.jerky, s.chest.jerky],
+        ["flint", "Flint", s.flint, s.chest.flint],
+        ["hardwood", "Hardwood", s.hardwood, s.chest.hardwood],
+      ];
+      const html = rows
+        .map(
+          ([id, label, bag, box]) =>
+            `<div class="chest-row"><div><div class="nm">${label}</div><div class="cost">Bag ${bag} · Chest ${box}</div></div><button class="chest-btn" data-chest="stash:${id}" type="button">Stash</button><button class="chest-btn" data-chest="take:${id}" type="button">Take</button></div>`,
+        )
+        .join("");
+      if (body.dataset.sig !== html) {
+        body.dataset.sig = html;
+        body.innerHTML = html;
+      }
+    }
 
     const prompt = this.root.querySelector("#prompt") as HTMLElement;
     prompt.textContent = s.prompt;
@@ -131,7 +198,8 @@ export class Hud {
     (this.root.querySelector("#mute") as HTMLElement).textContent = s.muted ? "🔇" : "🔊";
     const touchUi = s.usingTouch || s.touchUi;
     this.root.classList.toggle("touch-ui", touchUi);
-    this.stick.classList.toggle("show", touchUi && s.screen === "play" && !craftOpen && !buildOpen);
+    this.stick.classList.toggle("show", touchUi && s.screen === "play" && !craftOpen && !buildOpen && !chestOpen);
+    (this.root.querySelector("#btnStalk") as HTMLElement).style.display = s.screen === "play" && !craftOpen && !buildOpen && !chestOpen ? "flex" : "none";
 
     const playHud = s.screen === "play";
     (this.root.querySelector("#playHud") as HTMLElement).style.display = playHud ? "block" : "none";
@@ -165,10 +233,12 @@ export class Hud {
     this.bindTap("#btnBuild", () => this.onTap("build"));
     this.bindTap("#btnCamp", () => this.onTap("campfire"));
     this.bindTap("#btnSwap", () => this.onTap("fifth"));
+    this.bindTap("#btnStalk", () => this.onTap("stalk"));
     this.bindTap("#btnPortrait", () => this.onPortraitDismiss());
     this.bindTap("#btnFullscreen", () => this.onFullscreen());
     this.bindTap("#craftClose", () => this.onCloseDrawers());
     this.bindTap("#buildClose", () => this.onCloseDrawers());
+    this.bindTap("#chestClose", () => this.onCloseDrawers());
     this.bindTap("#drawerBackdrop", () => this.onCloseDrawers());
     this.bindTap("#btnPlaceRotate", () => this.onRotatePlace(1));
     this.bindTap("#btnPlaceConfirm", () => this.onConfirmPlace());
@@ -186,6 +256,13 @@ export class Hud {
     });
     this.root.querySelectorAll<HTMLButtonElement>("[data-build]").forEach((btn) => {
       this.bindChoice(btn, () => this.onBuild(btn.dataset.build!));
+    });
+    const chestBody = this.root.querySelector("#chestBody") as HTMLElement;
+    chestBody.addEventListener("pointerup", (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-chest]");
+      if (!btn?.dataset.chest) return;
+      e.stopPropagation();
+      this.onChest(btn.dataset.chest);
     });
   }
 
@@ -262,7 +339,10 @@ export class Hud {
           <div class="gauge health" id="gHealth"><div class="ring"></div><div class="ico">${ICONS.heart}</div><div class="val" id="healthVal">100</div></div>
         </div>
         <div class="inv-strip" id="inv"></div>
+        <div class="compass-strip" id="compass"></div>
         <div class="alert-pill" id="alert"></div>
+        <div class="dusk-banner" id="duskBanner"></div>
+        <div class="bow-charge" id="bowCharge"><i></i></div>
         <div class="top-right">
           <div class="day-pill">
             <div class="icon" id="phaseIcon">${ICONS.moon}</div>
@@ -286,6 +366,7 @@ export class Hud {
             <button class="act primary" id="btnAttack"><div class="circle">${ICONS.axe}</div><div class="name">Attack</div><div class="bind">Space</div></button>
           </div>
         </div>
+        <button class="act compact stalk-btn" id="btnStalk" type="button"><div class="circle">${ICONS.stalk}</div><div class="name">Stalk</div><div class="bind">C / L3</div></button>
         <div class="stick idle" id="stick"><div class="knob" id="knob"></div></div>
         <div class="craft-panel" id="craft">
           <div class="drawer-head">
@@ -297,8 +378,16 @@ export class Hud {
             <button class="craft-item" data-craft="bow"><div class="ico">🏹</div><div><div class="nm">Recurve Bow</div><div class="cost">3 Wood + 2 Pelts</div></div></button>
             <button class="craft-item" data-craft="torch"><div class="ico">🔥</div><div><div class="nm">Torch</div><div class="cost">1 Wood · portable warmth</div></div></button>
             <button class="craft-item" data-craft="axe"><div class="ico">🪓</div><div><div class="nm">Reinforced Axe</div><div class="cost">3 Wood + 1 Iron</div></div></button>
-            <button class="craft-item" data-craft="cook"><div class="ico">🍖</div><div><div class="nm">Cook Venison</div><div class="cost">1 Raw Meat · near fire</div></div></button>
-            <button class="craft-item" data-craft="eat"><div class="ico">🍽</div><div><div class="nm">Eat Cooked Meat</div><div class="cost">Heal + hunger</div></div></button>
+            <button class="craft-item" data-craft="cook"><div class="ico">🍖</div><div><div class="nm">Roast Meat</div><div class="cost">1 Raw Meat · campfire or hearth</div></div></button>
+            <button class="craft-item" data-craft="eat"><div class="ico">🍽</div><div><div class="nm">Eat Roasted Meat</div><div class="cost">Strong heal, warmth, hunger</div></div></button>
+            <button class="craft-item" data-craft="eatraw"><div class="ico">🥩</div><div><div class="nm">Eat Raw Meat</div><div class="cost">Small hunger restore</div></div></button>
+            <button class="craft-item" data-craft="jerky"><div class="ico">🥓</div><div><div class="nm">Dry Jerky</div><div class="cost">1 Raw Meat · drying rack</div></div></button>
+            <button class="craft-item" data-craft="eatjerky"><div class="ico">🥡</div><div><div class="nm">Eat Jerky</div><div class="cost">Travel ration</div></div></button>
+            <button class="craft-item" data-craft="ironaxe"><div class="ico">🪓</div><div><div class="nm">Iron Axe</div><div class="cost">Forge · 2 Iron + 2 Hardwood</div></div></button>
+            <button class="craft-item" data-craft="spear"><div class="ico">🗡</div><div><div class="nm">Iron Spear</div><div class="cost">Forge · 2 Iron + 1 Hardwood</div></div></button>
+            <button class="craft-item" data-craft="reinbow"><div class="ico">🏹</div><div><div class="nm">Reinforced Bow</div><div class="cost">Forge · 2 Iron + 2 Hardwood + 1 Flint</div></div></button>
+            <button class="craft-item" data-craft="heavytrap"><div class="ico">🪤</div><div><div class="nm">Heavy Bear Trap</div><div class="cost">Forge · 2 Iron + 1 Hardwood</div></div></button>
+            <button class="craft-item" data-craft="alphacoat"><div class="ico">🧥</div><div><div class="nm">Alpha Fur Coat</div><div class="cost">Grizzly Trophy Pelt</div></div></button>
           </div>
         </div>
         <div class="craft-panel" id="build">
@@ -309,15 +398,25 @@ export class Hud {
           <div class="drawer-body">
             <button class="craft-item" data-build="floor"><div class="ico">🟫</div><div><div class="nm">Wood Flooring</div><div class="cost">2 Wood · tap to lay planks</div></div></button>
             <button class="craft-item" data-build="cabin"><div class="ico">🏠</div><div><div class="nm">Log Cabin</div><div class="cost">10 Wood + 2 Stone</div></div></button>
-            <button class="craft-item" data-build="upgrade"><div class="ico">🛠</div><div><div class="nm">Upgrade Cabin</div><div class="cost">8 Wood + 3 Pelts</div></div></button>
+            <button class="craft-item" data-build="upgrade"><div class="ico">🛠</div><div><div class="nm">Stone-Chimney Lodge</div><div class="cost">8 Wood + 6 Stone + 2 Iron</div></div></button>
             <button class="craft-item" data-build="wall"><div class="ico">🪵</div><div><div class="nm">Palisade Wall</div><div class="cost">3 Wood</div></div></button>
             <button class="craft-item" data-build="gate"><div class="ico">🚪</div><div><div class="nm">Gate / Barricade</div><div class="cost">4 Wood</div></div></button>
             <button class="craft-item" data-build="fire"><div class="ico">🔥</div><div><div class="nm">Campfire Upgrade</div><div class="cost">4 Wood + 2 Stone</div></div></button>
             <button class="craft-item" data-build="lantern"><div class="ico">🏮</div><div><div class="nm">Lantern Post</div><div class="cost">2 Wood + 1 Pelt</div></div></button>
             <button class="craft-item" data-build="workbench"><div class="ico">🪚</div><div><div class="nm">Workbench</div><div class="cost">4 Wood</div></div></button>
             <button class="craft-item" data-build="rack"><div class="ico">🧥</div><div><div class="nm">Pelt Rack</div><div class="cost">3 Wood + 1 Pelt</div></div></button>
+            <button class="craft-item" data-build="dryrack"><div class="ico">🥓</div><div><div class="nm">Drying Rack</div><div class="cost">4 Wood · jerky travel rations</div></div></button>
+            <button class="craft-item" data-build="chest"><div class="ico">📦</div><div><div class="nm">Storage Chest</div><div class="cost">5 Wood + 1 Iron</div></div></button>
+            <button class="craft-item" data-build="forge"><div class="ico">⚒</div><div><div class="nm">Smithing Forge</div><div class="cost">6 Stone + 3 Iron + 2 Hardwood</div></div></button>
             <button class="craft-item" data-build="trap"><div class="ico">🪤</div><div><div class="nm">Bear Trap</div><div class="cost">2 Wood + 1 Pelt</div></div></button>
           </div>
+        </div>
+        <div class="craft-panel" id="chest">
+          <div class="drawer-head">
+            <div class="drawer-title">Chest</div>
+            <button class="drawer-close" id="chestClose" type="button">× Close</button>
+          </div>
+          <div class="drawer-body" id="chestBody"></div>
         </div>
         <div class="place-bar" id="placeBar">
           <button class="place-btn" id="btnPlaceCancel" type="button">Cancel</button>
@@ -347,9 +446,9 @@ export class Hud {
             <button class="drawer-close" id="btnControlsClose" type="button">× Close</button>
           </div>
           <div class="controls-list">
-            <p><b>Phone</b> — rotate to landscape. Left thumb steers with a floating stick. Right thumb holds Chop or Attack, and taps Swap, Stoke, Build, and Craft. Traps live in the Build menu. While placing, tap Rotate to spin a structure, then tap the snow or Place.</p>
-            <p><b>PC</b> — WASD move, mouse aim, Q or 6 to chop, click or Space to shoot / strike, E or F to stoke, cook, loot, and repair. 1 Craft, 2 Build, 4 Traps, 5 Swap/Rest. In Build placement, R, right-click, or the mouse wheel rotates. Esc closes menus.</p>
-            <p><b>Steam Deck</b> — left stick move, right stick aim, A/X interact, RT/B attack, LT chop nearby pines, LB/RB cycle tools, Y crafting. While placing, LB/RB rotate the ghost.</p>
+            <p><b>Phone</b> — rotate to landscape. Left thumb steers with a floating stick. Right thumb holds Chop or Attack, and taps Swap, Stoke, Build, Craft, and Stalk. Hold Attack with the bow to charge a stronger shot. Traps live in the Build menu. While placing, tap Rotate to spin a structure, then tap the snow or Place. Walk through the cabin doorway to shelter; Rest stays available inside even if wolves are nearby.</p>
+            <p><b>PC</b> — WASD move, mouse aim, Q or 6 to chop, click or Space to shoot / strike, hold click or Space to draw the bow, E or F to stoke, cook, fish, loot, and repair. Shift or C toggles Stalk. 1 Craft, 2 Build, 4 Traps, 5 Swap/Rest. Inside the cabin, Rest or E / F lets you recover even with wolves outside. Esc closes menus.</p>
+            <p><b>Steam Deck</b> — left stick move, right stick aim, A/X interact, RT/B attack (hold to draw the bow), LT chop nearby pines, L3 Stalk, LB/RB cycle tools, Y crafting. While placing, LB/RB rotate the ghost.</p>
           </div>
           <div class="row"><button class="primary" id="btnBack">Back</button></div>
         </div>

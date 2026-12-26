@@ -6,7 +6,9 @@ export type HudTap =
   | "fifth"
   | "chop"
   | "attack"
-  | "interact";
+  | "interact"
+  | "stalk"
+  | "chest";
 
 export interface InputState {
   moveX: number;
@@ -16,6 +18,7 @@ export interface InputState {
   hasAim: boolean;
   attack: boolean;
   attackPressed: boolean;
+  attackReleased: boolean;
   interact: boolean;
   interactPressed: boolean;
   craft: boolean;
@@ -30,6 +33,8 @@ export interface InputState {
   chopPressed: boolean;
   chopHeld: boolean;
   attackHeld: boolean;
+  stalk: boolean;
+  stalkPressed: boolean;
   cycleTool: number;
   pointerX: number;
   pointerY: number;
@@ -50,6 +55,7 @@ const empty = (): InputState => ({
   hasAim: false,
   attack: false,
   attackPressed: false,
+  attackReleased: false,
   interact: false,
   interactPressed: false,
   craft: false,
@@ -64,6 +70,8 @@ const empty = (): InputState => ({
   chopPressed: false,
   chopHeld: false,
   attackHeld: false,
+  stalk: false,
+  stalkPressed: false,
   cycleTool: 0,
   pointerX: 0,
   pointerY: 0,
@@ -173,6 +181,8 @@ export class Input {
 
   endFrame(): void {
     this.state.attackPressed = false;
+    this.state.attackReleased = false;
+    this.state.stalkPressed = false;
     this.state.interactPressed = false;
     this.state.craftPressed = false;
     this.state.buildPressed = false;
@@ -211,19 +221,23 @@ export class Input {
     this.state.interact = interact;
     this.state.attackPressed =
       (attack && !this.prev.attack) || tapped.has("Space") || queued.has("attack");
+    this.state.attackReleased = !attack && this.prev.attack;
+    const stalkKey = k.has("ShiftLeft") || k.has("ShiftRight") || k.has("KeyC");
+    this.state.stalkPressed = (stalkKey && !this.prev.stalk) || tapped.has("ShiftLeft") || tapped.has("KeyC") || queued.has("stalk");
+    this.state.stalk = stalkKey;
     this.state.interactPressed =
       (interact && !this.prev.interact) ||
       tapped.has("KeyE") ||
       tapped.has("KeyF") ||
       queued.has("interact") ||
       queued.has("campfire");
-    this.state.craft = k.has("Digit1") || k.has("KeyC");
+    this.state.craft = k.has("Digit1");
     this.state.build = k.has("Digit2") || k.has("KeyB");
     this.state.traps = k.has("Digit4") || k.has("KeyT");
     this.state.fifth = k.has("Digit5") || (!this.placeMode && k.has("KeyR"));
     this.state.chop = k.has("KeyQ") || k.has("Digit6") || this.chopHeld;
     this.state.craftPressed =
-      (this.state.craft && !this.prev.craft) || tapped.has("Digit1") || tapped.has("KeyC") || queued.has("craft");
+      (this.state.craft && !this.prev.craft) || tapped.has("Digit1") || queued.has("craft");
     this.state.buildPressed =
       (this.state.build && !this.prev.build) || tapped.has("Digit2") || tapped.has("KeyB") || queued.has("build");
     this.state.trapsPressed =
@@ -285,7 +299,10 @@ export class Input {
     if (rt) {
       this.state.attack = true;
       if (!this.prev.attack) this.state.attackPressed = true;
+    } else if (this.prev.attack && !this.state.attack) {
+      this.state.attackReleased = true;
     }
+    if (btn(10) && !this.prev.stalk) this.state.stalkPressed = true;
     if (interact) {
       this.state.interact = true;
       if (!this.prev.interact) this.state.interactPressed = true;
@@ -308,6 +325,8 @@ export class Input {
     this.prev.build = this.placeMode ? false : btn(5);
     if (!this.placeMode) this.prev.traps = btn(2);
     this.prev.chop = chop;
+    this.prev.stalk = btn(10);
+    this.prev.attack = this.state.attack;
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -323,7 +342,7 @@ export class Input {
   private isHudControl(target: EventTarget | null): boolean {
     if (!(target instanceof Element)) return false;
     return !!target.closest(
-      "button, .panel, .overlay, .craft-panel, .act, .mute-btn, .portrait-dismiss, .drawer-backdrop, .place-bar, .drawer-close, .place-btn, .craft-item",
+      "button, .panel, .overlay, .craft-panel, .act, .mute-btn, .portrait-dismiss, .drawer-backdrop, .place-bar, .drawer-close, .place-btn, .craft-item, .compass-strip, .dusk-banner, .stalk-btn",
     );
   }
 

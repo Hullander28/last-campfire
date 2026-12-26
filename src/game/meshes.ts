@@ -195,7 +195,7 @@ export function makeStump(): THREE.Group {
   return g;
 }
 
-export function makeRock(scale = 1): THREE.Mesh {
+export function makeRock(scale = 1, kind: "stone" | "iron" | "flint" = "stone"): THREE.Mesh {
   const geo = new THREE.IcosahedronGeometry(0.92 * scale, 0);
   jagged(geo, 0.28, scale * 7);
   const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -203,12 +203,23 @@ export function makeRock(scale = 1): THREE.Mesh {
     pos.setXYZ(i, pos.getX(i) * 1.05, pos.getY(i) * 0.62, pos.getZ(i) * 0.98);
   }
   geo.computeVertexNormals();
-  const rock = mesh(geo, mat(0x7a92a4, { roughness: 0.32, metalness: 0.18 }));
+  const color = kind === "iron" ? 0x6a5348 : kind === "flint" ? 0x4a5560 : 0x7a92a4;
+  const rock = mesh(geo, mat(color, { roughness: kind === "stone" ? 0.32 : 0.42, metalness: kind === "iron" ? 0.38 : 0.18 }));
   rock.position.y = 0.34 * scale;
   const snow = mesh(new THREE.IcosahedronGeometry(0.58 * scale, 0), mat(0xf4f9fc), false, true);
   snow.position.y = 0.52 * scale;
   snow.scale.set(1.22, 0.3, 1.1);
   rock.add(snow);
+  if (kind !== "stone") {
+    const vein = mesh(
+      new THREE.IcosahedronGeometry(0.22 * scale, 0),
+      mat(kind === "iron" ? 0xc47848 : 0x9aa8b4, { metalness: 0.45, roughness: 0.28, emissive: kind === "iron" ? 0x4a2810 : 0x203040, emissiveIntensity: 0.25 }),
+      false,
+      false,
+    );
+    vein.position.set(0.28 * scale, 0.42 * scale, 0.18 * scale);
+    rock.add(vein);
+  }
   return rock;
 }
 
@@ -351,9 +362,10 @@ function addLogWall(
 
 export function makeCabin(level: number): THREE.Group {
   const g = new THREE.Group();
-  const wood = mat(level > 1 ? 0x8a5830 : 0x744828);
+  const lodge = level >= 2;
+  const wood = mat(lodge ? 0x8a5830 : 0x744828);
   const dark = mat(0x3a2818);
-  const stone = mat(0x5c656e);
+  const stone = mat(lodge ? 0x6a727c : 0x5c656e);
   const floorWood = mat(0xc48a4a);
   const hx = CABIN_HX;
   const hz = CABIN_HZ;
@@ -512,20 +524,32 @@ export function makeCabin(level: number): THREE.Group {
   gableBack.scale.set(1.12, 1, 0.14);
   roof.add(gableBack);
 
-  const chimney = mesh(new THREE.BoxGeometry(0.68, 2.35, 0.68), chimMat);
-  chimney.position.set(CABIN_CHIMNEY.x, ridgeY + 0.35, CABIN_CHIMNEY.z);
+  const chimW = lodge ? 0.92 : 0.68;
+  const chimH = lodge ? 2.85 : 2.35;
+  const lodgeChim = lodge ? roofMat(0x6e7882) : chimMat;
+  const chimney = mesh(new THREE.BoxGeometry(chimW, chimH, chimW), lodgeChim);
+  chimney.position.set(CABIN_CHIMNEY.x, ridgeY + (lodge ? 0.55 : 0.35), CABIN_CHIMNEY.z);
   roof.add(chimney);
-  const cap = mesh(new THREE.BoxGeometry(0.84, 0.16, 0.84), capMat);
-  cap.position.set(CABIN_CHIMNEY.x, ridgeY + 1.58, CABIN_CHIMNEY.z);
+  const cap = mesh(new THREE.BoxGeometry(chimW + 0.18, 0.16, chimW + 0.18), capMat);
+  cap.position.set(CABIN_CHIMNEY.x, ridgeY + (lodge ? 2.02 : 1.58), CABIN_CHIMNEY.z);
   roof.add(cap);
   g.add(roof);
   g.userData.roof = roof;
-  g.userData.roofMats = [roofDark, snowMat, ridgeMat, gableMat, chimMat, capMat];
+  g.userData.roofMats = [roofDark, snowMat, ridgeMat, gableMat, chimMat, capMat, lodgeChim];
 
-  const cabinLight = new THREE.PointLight(0xffc078, 11 + level * 1.4, 20, 1.35);
+  if (lodge) {
+    const skirt = mesh(new THREE.BoxGeometry(hx * 2 + 0.18, 0.72, hz * 2 + 0.18), stone);
+    skirt.position.y = 0.52;
+    g.add(skirt);
+    const chimBase = mesh(new THREE.BoxGeometry(1.15, 1.55, 0.95), stone);
+    chimBase.position.set(-1.55, 1.12, -hz + 0.42);
+    g.add(chimBase);
+  }
+
+  const cabinLight = new THREE.PointLight(0xffc078, 11 + level * 1.8, 20, 1.35);
   cabinLight.position.set(0, 2.8, 0.15);
   g.add(cabinLight);
-  const hearthLight = new THREE.PointLight(0xff8a40, 5.2 + level * 0.8, 12, 1.5);
+  const hearthLight = new THREE.PointLight(0xff8a40, (lodge ? 8.4 : 5.2) + level * 0.8, lodge ? 16 : 12, 1.5);
   hearthLight.position.set(-1.55, 1.35, -hz + 0.9);
   g.add(hearthLight);
   const porchLight = new THREE.PointLight(0xffb060, 3.2 + level, 12, 1.5);
@@ -617,17 +641,18 @@ export function makeGate(): THREE.Group {
   return g;
 }
 
-export function makeTrap(armed: boolean): THREE.Group {
+export function makeTrap(armed: boolean, heavy = false): THREE.Group {
   const g = new THREE.Group();
-  const steel = mat(0x9aa2ac, { metalness: 0.58, roughness: 0.32 });
-  const ring = mesh(new THREE.TorusGeometry(0.48, 0.055, 6, 14), steel);
+  const steel = mat(heavy ? 0x7a848e : 0x9aa2ac, { metalness: 0.58, roughness: 0.32 });
+  const scale = heavy ? 1.28 : 1;
+  const ring = mesh(new THREE.TorusGeometry(0.48 * scale, 0.055 * scale, 6, 14), steel);
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.06;
   g.add(ring);
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * Math.PI * 2;
-    const tooth = mesh(new THREE.ConeGeometry(0.05, 0.26, 4), steel);
-    tooth.position.set(Math.cos(a) * 0.36, armed ? 0.2 : 0.08, Math.sin(a) * 0.36);
+    const tooth = mesh(new THREE.ConeGeometry(0.05 * scale, 0.26 * scale, 4), steel);
+    tooth.position.set(Math.cos(a) * 0.36 * scale, armed ? 0.2 * scale : 0.08, Math.sin(a) * 0.36 * scale);
     tooth.rotation.z = armed ? Math.cos(a) * 0.9 : Math.PI / 2;
     tooth.rotation.x = armed ? Math.sin(a) * 0.9 : 0;
     g.add(tooth);
@@ -756,6 +781,7 @@ export function makePlayer(): {
   group: THREE.Group;
   axe: THREE.Group;
   bow: THREE.Group;
+  spear: THREE.Group;
   torch: THREE.Group;
   torchLight: THREE.PointLight;
   cloak: THREE.Mesh;
@@ -881,6 +907,18 @@ export function makePlayer(): {
   bow.visible = false;
   group.add(bow);
 
+  const spear = new THREE.Group();
+  const shaft = mesh(new THREE.CylinderGeometry(0.022, 0.028, 1.35, 5), mat(0x5a3c24));
+  shaft.position.y = 0.42;
+  spear.add(shaft);
+  const tip = mesh(new THREE.ConeGeometry(0.055, 0.28, 5), mat(0xd0d8e0, { metalness: 0.55, roughness: 0.24 }));
+  tip.position.y = 1.18;
+  spear.add(tip);
+  spear.position.set(0.42, 0.55, 0.2);
+  spear.rotation.z = -0.18;
+  spear.visible = false;
+  group.add(spear);
+
   const torch = new THREE.Group();
   const stick = mesh(new THREE.CylinderGeometry(0.024, 0.032, 0.54, 5), mat(0x5a3c24));
   stick.position.y = 0.14;
@@ -900,7 +938,7 @@ export function makePlayer(): {
   torch.visible = false;
   group.add(torch);
 
-  return { group, axe, bow, torch, torchLight, cloak, legL, legR };
+  return { group, axe, bow, spear, torch, torchLight, cloak, legL, legR };
 }
 
 export function makeDeer(): THREE.Group {
@@ -1052,25 +1090,28 @@ export function makeBear(): THREE.Group {
   return g;
 }
 
-export function makePickup(kind: "wood" | "pelt" | "meat" | "iron" | "stone"): THREE.Group {
+export function makePickup(kind: "wood" | "pelt" | "meat" | "iron" | "stone" | "flint" | "hardwood" | "jerky" | "trophy"): THREE.Group {
   const g = new THREE.Group();
-  if (kind === "wood") {
+  if (kind === "wood" || kind === "hardwood") {
     for (let i = 0; i < 3; i++) {
-      const log = mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.95, 6), mat(i === 1 ? 0x5a3a22 : 0x6e4828));
+      const log = mesh(
+        new THREE.CylinderGeometry(0.11, 0.13, 0.95, 6),
+        mat(kind === "hardwood" ? (i === 1 ? 0x3e2818 : 0x4a301c) : i === 1 ? 0x5a3a22 : 0x6e4828),
+      );
       log.rotation.z = Math.PI / 2;
       log.position.set((i - 1) * 0.18, 0.14 + (i === 1 ? 0.2 : 0), 0);
       g.add(log);
     }
-  } else if (kind === "pelt") {
-    const p = mesh(new THREE.BoxGeometry(0.46, 0.06, 0.36), mat(0x8a6a48));
+  } else if (kind === "pelt" || kind === "trophy") {
+    const p = mesh(new THREE.BoxGeometry(kind === "trophy" ? 0.62 : 0.46, 0.06, kind === "trophy" ? 0.5 : 0.36), mat(kind === "trophy" ? 0x6a4428 : 0x8a6a48));
     p.position.y = 0.06;
     g.add(p);
-  } else if (kind === "meat") {
-    const m = mesh(new THREE.BoxGeometry(0.32, 0.13, 0.24), mat(0x8a3030));
+  } else if (kind === "meat" || kind === "jerky") {
+    const m = mesh(new THREE.BoxGeometry(0.32, 0.13, 0.24), mat(kind === "jerky" ? 0x8a4a28 : 0x8a3030));
     m.position.y = 0.08;
     g.add(m);
-  } else if (kind === "stone") {
-    const s = mesh(new THREE.IcosahedronGeometry(0.2, 0), mat(0x6d7e8c));
+  } else if (kind === "stone" || kind === "flint") {
+    const s = mesh(new THREE.IcosahedronGeometry(0.2, 0), mat(kind === "flint" ? 0x4a5560 : 0x6d7e8c));
     s.position.y = 0.18;
     g.add(s);
   } else {
@@ -1122,4 +1163,127 @@ export function makeSmokePuff(): THREE.Mesh {
     false,
     false,
   );
+}
+
+export function makeChest(): THREE.Group {
+  const g = new THREE.Group();
+  const body = mesh(new THREE.BoxGeometry(1.15, 0.62, 0.78), mat(0x6a4428));
+  body.position.y = 0.36;
+  g.add(body);
+  const lid = mesh(new THREE.BoxGeometry(1.18, 0.16, 0.82), mat(0x7a5430));
+  lid.position.y = 0.74;
+  g.add(lid);
+  const band = mesh(new THREE.BoxGeometry(1.2, 0.08, 0.84), mat(0x8a929c, { metalness: 0.45, roughness: 0.35 }));
+  band.position.y = 0.5;
+  g.add(band);
+  const lock = mesh(new THREE.BoxGeometry(0.14, 0.16, 0.08), mat(0xc4a060, { metalness: 0.4 }));
+  lock.position.set(0, 0.52, 0.42);
+  g.add(lock);
+  return g;
+}
+
+export function makeForge(): THREE.Group {
+  const g = new THREE.Group();
+  const base = mesh(new THREE.BoxGeometry(1.55, 0.72, 1.15), mat(0x5c656e));
+  base.position.y = 0.36;
+  g.add(base);
+  const pit = mesh(
+    new THREE.BoxGeometry(0.72, 0.22, 0.52),
+    mat(0xff6a22, { emissive: 0xff4a10, emissiveIntensity: 1.8, roughness: 0.3 }),
+    false,
+    false,
+  );
+  pit.position.set(0, 0.78, 0.08);
+  g.add(pit);
+  const anvil = mesh(new THREE.BoxGeometry(0.62, 0.22, 0.28), mat(0x8a929c, { metalness: 0.55, roughness: 0.3 }));
+  anvil.position.set(0.72, 0.84, -0.28);
+  g.add(anvil);
+  const stack = mesh(new THREE.BoxGeometry(0.38, 1.15, 0.38), mat(0x4a525a));
+  stack.position.set(-0.48, 1.22, -0.28);
+  g.add(stack);
+  const light = new THREE.PointLight(0xff7a30, 4.2, 10, 1.5);
+  light.position.set(0, 1.1, 0.1);
+  g.add(light);
+  return g;
+}
+
+export function makeMeatRack(): THREE.Group {
+  const g = new THREE.Group();
+  const postL = mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.05, 5), mat(0x5a3c24));
+  postL.position.set(-0.95, 1.02, 0);
+  g.add(postL);
+  const postR = mesh(new THREE.CylinderGeometry(0.07, 0.09, 2.05, 5), mat(0x5a3c24));
+  postR.position.set(0.95, 1.02, 0);
+  g.add(postR);
+  const bar = mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.0, 5), mat(0x5a3c24));
+  bar.rotation.z = Math.PI / 2;
+  bar.position.y = 1.92;
+  g.add(bar);
+  for (let i = 0; i < 4; i++) {
+    const strip = mesh(new THREE.BoxGeometry(0.16, 0.72, 0.06), mat(i % 2 ? 0x8a4a28 : 0x7a3a22));
+    strip.position.set(-0.6 + i * 0.4, 1.48, 0);
+    g.add(strip);
+  }
+  return g;
+}
+
+export function makeFishingHole(): THREE.Group {
+  const g = new THREE.Group();
+  const hole = mesh(new THREE.CircleGeometry(2.05, 20), mat(0x0a2233, { roughness: 0.14, metalness: 0.32 }), false, true);
+  hole.rotation.x = -Math.PI / 2;
+  hole.position.y = 0.07;
+  g.add(hole);
+  const rim = mesh(new THREE.TorusGeometry(2.08, 0.16, 6, 22), mat(0xf2fbff), false, true);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.1;
+  g.add(rim);
+  const pole = mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.6, 5), mat(0x6a4428));
+  pole.position.set(2.35, 1.3, 0.2);
+  g.add(pole);
+  const flag = mesh(new THREE.BoxGeometry(0.7, 0.38, 0.06), mat(0xff5a28, { emissive: 0xa02810, emissiveIntensity: 0.55 }), false, false);
+  flag.position.set(2.72, 2.35, 0.2);
+  g.add(flag);
+  const rod = mesh(new THREE.CylinderGeometry(0.035, 0.045, 2.2, 5), mat(0x6a4428));
+  rod.position.set(-1.7, 0.7, 0.9);
+  rod.rotation.z = -0.7;
+  g.add(rod);
+  return g;
+}
+
+export function makeHoofprint(): THREE.Mesh {
+  const print = mesh(
+    new THREE.CircleGeometry(0.16, 7),
+    mat(0x8aa0b4, { transparent: true, opacity: 0.55 }).clone(),
+    false,
+    false,
+  );
+  print.rotation.x = -Math.PI / 2;
+  print.position.y = 0.04;
+  return print;
+}
+
+export function makeChargeRing(): THREE.Mesh {
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.72, 0.92, 28),
+    new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.0, side: THREE.DoubleSide, depthWrite: false }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.08;
+  return ring;
+}
+
+export function makeElk(): THREE.Group {
+  const g = makeDeer();
+  g.scale.setScalar(1.32);
+  return g;
+}
+
+export function makeRidgeMarker(): THREE.Group {
+  const g = new THREE.Group();
+  for (let i = 0; i < 5; i++) {
+    const rock = makeRock(1.4 + (i % 3) * 0.35, i % 2 ? "iron" : "flint");
+    rock.position.set((i - 2) * 2.1, 0, (i % 2) * 1.4);
+    g.add(rock);
+  }
+  return g;
 }

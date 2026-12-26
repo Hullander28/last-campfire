@@ -14,14 +14,21 @@ import {
   CABIN_WALL,
   makeCabin,
   makeCampfire,
+  makeChargeRing,
+  makeChest,
   makeDeer,
   makeChip,
   makeDryingRack,
+  makeElk,
+  makeFishingHole,
   makeFloorTile,
+  makeForge,
   makeGate,
   makeGround,
+  makeHoofprint,
   makeLakeCracks,
   makeLantern,
+  makeMeatRack,
   makePickup,
   makePalisade,
   makePine,
@@ -36,33 +43,44 @@ import {
   makeWolf,
   makeWorkbench,
 } from "./meshes";
-import { clearSave, hasSave, loadSave, writeSave } from "./save";
+import { clearSave, emptyChestContents, hasSave, loadSave, writeSave } from "./save";
 import type {
+  ChestContents,
+  CompassPip,
   DeerState,
   HudSnapshot,
   LanternState,
+  NightEvent,
   Phase,
   Pickup,
+  PickupKind,
   PlaceMode,
   PropState,
   FloorState,
+  RockState,
   SaveData,
   Screen,
   Tool,
+  TrackState,
   TrapState,
   TreeState,
   WallState,
   WolfState,
 } from "./types";
 
-const DAY = 78;
-const DUSK = 16;
+const DAY = 156;
+const DUSK = 22;
 const NIGHT = 58;
-const DAWN = 14;
+const DAWN = 16;
 const CYCLE = DAY + DUSK + NIGHT + DAWN;
-const MAP = 56;
+const MAP = 62;
 const PLAYER_RADIUS = 0.34;
 const COLLIDE_ITERS = 3;
+const LAKE = { x: 34, z: 32 };
+const FISH_HOLE = { x: 26.8, z: 36.4 };
+const IRON_RIDGE = { x: -40, z: -16 };
+const DEEP_TIMBER = { x: 16, z: -40 };
+const BEAR_DEN = { x: 34, z: 33.5 };
 
 declare global {
   interface Window {
@@ -74,6 +92,8 @@ declare global {
       trees: () => { x: number; z: number; scale: number; felled: boolean }[];
       rocks: () => { x: number; z: number; r: number }[];
       start: () => void;
+      setDusk: () => void;
+      zone: (name: string) => void;
       placeCabin: (x: number, z: number, yaw?: number) => void;
       teleport: (x: number, z: number) => void;
       spawnWolfAt: (x: number, z: number) => void;
@@ -123,6 +143,22 @@ export class Game {
   private propMeshes = new Map<number, THREE.Group>();
   private buildOpen = false;
   private stone = 0;
+  private flint = 0;
+  private hardwood = 0;
+  private jerky = 0;
+  private stalking = false;
+  private bowCharge = 0;
+  private bowDrawing = false;
+  private chestOpen = false;
+  private activeChest: PropState | null = null;
+  private placingHeavy = false;
+  private cabinDoorHp = 40;
+  private duskWarned = false;
+  private fishCd = 0;
+  private tracks: TrackState[] = [];
+  private trackMeshes: THREE.Mesh[] = [];
+  private chargeRing: THREE.Mesh;
+  private fishingHole: THREE.Group;
   private chopHold = 0;
   private velX = 0;
   private velZ = 0;
@@ -153,6 +189,11 @@ export class Game {
   private hasCloak = false;
   private hasRecurve = false;
   private hasReinforcedAxe = false;
+  private hasIronAxe = false;
+  private hasIronSpear = false;
+  private hasReinforcedBow = false;
+  private hasAlphaCoat = false;
+  private hasTrophyPelt = false;
   private hasTorch = false;
   private torchLit = false;
   private cabinLevel = 0;
@@ -179,7 +220,7 @@ export class Game {
   private pickups: Pickup[] = [];
   private pickupMeshes = new Map<number, THREE.Group>();
   private arrows: { mesh: THREE.Mesh; x: number; z: number; vx: number; vz: number; life: number; dmg: number }[] = [];
-  private rocks: { x: number; z: number; r: number }[] = [];
+  private rocks: RockState[] = [];
   private bear = { x: 34, z: 33.5, yaw: 0, hp: 220, alive: true, attackCd: 0 };
   private bearMesh: THREE.Group;
   private sled: THREE.Group;
@@ -226,6 +267,9 @@ export class Game {
 
     this.scene.add(makeGround());
     this.scene.add(makeLakeCracks());
+    this.fishingHole = makeFishingHole();
+    this.fishingHole.position.set(FISH_HOLE.x, 0, FISH_HOLE.z);
+    this.scene.add(this.fishingHole);
 
     this.fire = makeCampfire();
     this.scene.add(this.fire.group);
@@ -233,6 +277,9 @@ export class Game {
     this.highlight = makeTreeHighlight();
     this.highlight.visible = false;
     this.scene.add(this.highlight);
+    this.chargeRing = makeChargeRing();
+    this.chargeRing.visible = false;
+    this.scene.add(this.chargeRing);
 
     this.sled = makeSled();
     this.sled.position.set(31.2, 0, 30.4);
@@ -280,6 +327,7 @@ export class Game {
     this.hud.onAttackHold = (held) => this.input.setAttackHeld(held);
     this.hud.onCraft = (id) => this.craft(id);
     this.hud.onBuild = (id) => this.chooseBuild(id);
+    this.hud.onChest = (id) => this.chestAction(id);
     this.hud.onCloseDrawers = () => this.closeDrawers();
     this.hud.onRotatePlace = (dir) => this.rotatePlace(dir);
     this.hud.onConfirmPlace = () => this.confirmPlace();
@@ -309,6 +357,14 @@ export class Game {
       trees: () => this.trees.map((t) => ({ x: t.x, z: t.z, scale: t.scale, felled: t.felled })),
       rocks: () => this.rocks.map((r) => ({ x: r.x, z: r.z, r: r.r })),
       start: () => this.startNew(),
+      setDusk: () => {
+        this.cycleT = DAY + 1;
+      },
+      zone: (name) => {
+        if (name === "lake") this.teleportSafe(FISH_HOLE.x - 2.6, FISH_HOLE.z - 3.2);
+        else if (name === "ridge") this.teleportSafe(IRON_RIDGE.x + 3, IRON_RIDGE.z + 3);
+        else if (name === "timber") this.teleportSafe(DEEP_TIMBER.x, DEEP_TIMBER.z + 4);
+      },
       placeCabin: (x, z, yaw = 0) => {
         this.cabinX = x;
         this.cabinZ = z;
@@ -371,9 +427,29 @@ export class Game {
     return { phase: "dawn", remain: CYCLE - t, nightIndex: this.day };
   }
 
+  private nightEvent(): NightEvent {
+    if (this.day === 5) return "grizzly";
+    if (this.day % 4 === 0) return "bloodmoon";
+    if (this.day % 3 === 0) return "blizzard";
+    return "none";
+  }
+
   private isBlizzard(): boolean {
     const { phase } = this.phaseInfo();
-    return (phase === "night" || phase === "dusk") && this.day % 3 === 0;
+    return (phase === "night" || phase === "dusk") && this.nightEvent() === "blizzard";
+  }
+
+  private isBloodMoon(): boolean {
+    const { phase } = this.phaseInfo();
+    return (phase === "night" || phase === "dusk") && this.nightEvent() === "bloodmoon";
+  }
+
+  private teleportSafe(x: number, z: number): void {
+    this.playerX = x;
+    this.playerZ = z;
+    this.velX = 0;
+    this.velZ = 0;
+    this.camFollowReady = false;
   }
 
   private fireRadius(): number {
@@ -389,10 +465,11 @@ export class Game {
       for (let k = 0; k < 20; k++) {
         x = rng.range(-50, 50);
         z = rng.range(-50, 50);
-        const lake = Math.hypot(x - 34, z - 32);
+        const lake = Math.hypot(x - LAKE.x, z - LAKE.z);
         const camp = Math.hypot(x, z);
         const creek = Math.abs(z - Math.sin(x * 0.08) * 6 - 10);
-        if (camp > 15 && lake > 16 && creek > 3.2) break;
+        const ridge = Math.hypot(x - IRON_RIDGE.x, z - IRON_RIDGE.z);
+        if (camp > 15 && lake > 16 && creek > 3.2 && ridge > 10) break;
       }
       const tree: TreeState = {
         id: this.id(),
@@ -421,7 +498,7 @@ export class Game {
       rock.position.set(x, 0, z);
       rock.rotation.y = x * 0.3;
       this.scene.add(rock);
-      this.rocks.push({ x, z, r: 0.7 * scale });
+      this.rocks.push({ x, z, r: 0.7 * scale, kind: "stone", hp: 2 });
     }
     for (let i = 0; i < 16; i++) {
       const x = rng.range(-48, 48);
@@ -432,8 +509,9 @@ export class Game {
       rock.position.set(x, 0, z);
       rock.rotation.y = rng.range(0, 6);
       this.scene.add(rock);
-      this.rocks.push({ x, z, r: 0.7 * scale });
+      this.rocks.push({ x, z, r: 0.7 * scale, kind: "stone", hp: 2 });
     }
+    this.buildLandmarks(rng);
     for (let i = 0; i < 42; i++) {
       const x = rng.range(-46, 46);
       const z = rng.range(-46, 46);
@@ -507,7 +585,7 @@ export class Game {
       const r = 17.4 + (i % 3) * 1.3;
       const x = Math.cos(a) * r;
       const z = Math.sin(a) * r;
-      if (Math.hypot(x - 34, z - 32) < 16) continue;
+      if (Math.hypot(x - LAKE.x, z - LAKE.z) < 16) continue;
       const tree: TreeState = {
         id: this.id(),
         x,
@@ -523,6 +601,59 @@ export class Game {
     }
   }
 
+  private buildLandmarks(rng: RNG): void {
+    for (let i = 0; i < 11; i++) {
+      const a = (i / 11) * Math.PI * 2;
+      const r = 4.2 + (i % 3) * 1.6;
+      const x = IRON_RIDGE.x + Math.cos(a) * r;
+      const z = IRON_RIDGE.z + Math.sin(a) * r;
+      const kind = i % 2 === 0 ? "iron" : "flint";
+      const scale = 1.15 + (i % 3) * 0.22;
+      const rock = makeRock(scale, kind);
+      rock.position.set(x, 0, z);
+      rock.rotation.y = a;
+      this.scene.add(rock);
+      this.rocks.push({ x, z, r: 0.78 * scale, kind, hp: 3 });
+    }
+    for (let i = 0; i < 18; i++) {
+      const x = DEEP_TIMBER.x + rng.range(-10, 10);
+      const z = DEEP_TIMBER.z + rng.range(-9, 9);
+      const tree: TreeState = {
+        id: this.id(),
+        x,
+        z,
+        hp: 5,
+        maxHp: 5,
+        felled: false,
+        scale: rng.range(1.85, 2.35),
+        rot: rng.range(0, Math.PI * 2),
+        hardwood: true,
+      };
+      this.trees.push(tree);
+      this.addTreeMesh(tree);
+    }
+  }
+
+  private ensureTimberLandmarks(): void {
+    if (this.trees.some((t) => t.hardwood)) return;
+    const rng = new RNG(44119);
+    for (let i = 0; i < 18; i++) {
+      const tree: TreeState = {
+        id: this.id(),
+        x: DEEP_TIMBER.x + rng.range(-10, 10),
+        z: DEEP_TIMBER.z + rng.range(-9, 9),
+        hp: 5,
+        maxHp: 5,
+        felled: false,
+        scale: rng.range(1.85, 2.35),
+        rot: rng.range(0, Math.PI * 2),
+        hardwood: true,
+      };
+      this.trees.push(tree);
+      this.addTreeMesh(tree);
+    }
+  }
+
   private spawnDeer(): void {
     for (const d of this.deer) {
       const m = this.deerMeshes.get(d.id);
@@ -530,28 +661,32 @@ export class Game {
     }
     this.deer = [];
     this.deerMeshes.clear();
-    const spots = [
-      [-18, 16],
-      [16, 18],
-      [-22, -8],
-      [20, -14],
-      [8, 24],
+    const spots: [number, number, "deer" | "elk"][] = [
+      [-18, 16, "deer"],
+      [16, 18, "deer"],
+      [-22, -8, "deer"],
+      [20, -14, "deer"],
+      [8, 24, "deer"],
+      [DEEP_TIMBER.x - 4, DEEP_TIMBER.z + 3, "elk"],
+      [DEEP_TIMBER.x + 5, DEEP_TIMBER.z - 2, "elk"],
     ];
-    for (const [x, z] of spots) {
+    for (const [x, z, kind] of spots) {
       const d: DeerState = {
         id: this.id(),
-        x: x!,
-        z: z!,
+        x,
+        z,
         yaw: Math.random() * 6,
-        hp: 3,
+        hp: kind === "elk" ? 5 : 3,
         alive: true,
         wanderT: Math.random() * 3,
-        tx: x!,
-        tz: z!,
+        tx: x,
+        tz: z,
+        kind,
+        trackT: 0,
       };
       this.deer.push(d);
-      const mesh = makeDeer();
-      mesh.scale.setScalar(1.18);
+      const mesh = kind === "elk" ? makeElk() : makeDeer();
+      if (kind !== "elk") mesh.scale.setScalar(1.18);
       mesh.position.set(d.x, 0, d.z);
       this.scene.add(mesh);
       this.deerMeshes.set(d.id, mesh);
@@ -623,13 +758,28 @@ export class Game {
     this.pelts = 0;
     this.rawMeat = 0;
     this.cookedMeat = 0;
+    this.jerky = 0;
     this.iron = 0;
+    this.flint = 0;
+    this.hardwood = 0;
     this.hasCloak = false;
     this.hasRecurve = false;
     this.hasReinforcedAxe = false;
+    this.hasIronAxe = false;
+    this.hasIronSpear = false;
+    this.hasReinforcedBow = false;
+    this.hasAlphaCoat = false;
+    this.hasTrophyPelt = false;
     this.hasTorch = false;
     this.torchLit = false;
     this.cabinLevel = 0;
+    this.cabinDoorHp = 40;
+    this.stalking = false;
+    this.bowCharge = 0;
+    this.bowDrawing = false;
+    this.chestOpen = false;
+    this.activeChest = null;
+    this.duskWarned = false;
     this.cabinX = -5.6;
     this.cabinZ = -4.8;
     this.cabinYaw = 0.4;
@@ -701,13 +851,23 @@ export class Game {
     this.pelts = s.pelts;
     this.rawMeat = s.rawMeat;
     this.cookedMeat = s.cookedMeat;
+    this.jerky = s.jerky ?? 0;
     this.iron = s.iron;
     this.stone = s.stone ?? 0;
+    this.flint = s.flint ?? 0;
+    this.hardwood = s.hardwood ?? 0;
     this.hasCloak = s.hasCloak;
     this.hasRecurve = s.hasRecurve;
     this.hasReinforcedAxe = s.hasReinforcedAxe;
+    this.hasIronAxe = s.hasIronAxe ?? false;
+    this.hasIronSpear = s.hasIronSpear ?? false;
+    this.hasReinforcedBow = s.hasReinforcedBow ?? false;
+    this.hasAlphaCoat = s.hasAlphaCoat ?? false;
+    this.hasTrophyPelt = s.hasTrophyPelt ?? false;
     this.hasTorch = s.hasTorch;
     this.cabinLevel = s.cabinLevel;
+    this.cabinDoorHp = s.cabinDoorHp ?? 40;
+    this.stalking = s.stalking ?? false;
     this.cabinX = s.cabinX ?? -5.6;
     this.cabinZ = s.cabinZ ?? -4.8;
     this.cabinYaw = s.cabinYaw ?? 0.4;
@@ -723,8 +883,11 @@ export class Game {
     this.treesChopped = s.treesChopped;
     this.muted = s.muted;
     this.audio.setMuted(this.muted);
+    for (const mesh of this.treeMeshes.values()) this.scene.remove(mesh);
+    this.treeMeshes.clear();
     this.trees = s.trees;
     for (const t of this.trees) this.addTreeMesh(t);
+    this.ensureTimberLandmarks();
     for (const w of s.walls) this.addWall(w);
     for (const t of s.traps) this.addTrap(t);
     for (const l of s.lanterns) this.addLantern(l);
@@ -738,7 +901,7 @@ export class Game {
 
   private snapshot(): SaveData {
     return {
-      version: 2,
+      version: 3,
       day: this.day,
       cycleT: this.cycleT,
       warmth: this.warmth,
@@ -750,16 +913,25 @@ export class Game {
       pelts: this.pelts,
       rawMeat: this.rawMeat,
       cookedMeat: this.cookedMeat,
+      jerky: this.jerky,
       iron: this.iron,
       stone: this.stone,
+      flint: this.flint,
+      hardwood: this.hardwood,
       hasCloak: this.hasCloak,
       hasRecurve: this.hasRecurve,
       hasReinforcedAxe: this.hasReinforcedAxe,
+      hasIronAxe: this.hasIronAxe,
+      hasIronSpear: this.hasIronSpear,
+      hasReinforcedBow: this.hasReinforcedBow,
+      hasAlphaCoat: this.hasAlphaCoat,
+      hasTrophyPelt: this.hasTrophyPelt,
       hasTorch: this.hasTorch,
       cabinLevel: this.cabinLevel,
       cabinX: this.cabinX,
       cabinZ: this.cabinZ,
       cabinYaw: this.cabinYaw,
+      cabinDoorHp: this.cabinDoorHp,
       playerX: this.playerX,
       playerZ: this.playerZ,
       trees: this.trees,
@@ -774,6 +946,7 @@ export class Game {
       deerHunted: this.deerHunted,
       treesChopped: this.treesChopped,
       muted: this.muted,
+      stalking: this.stalking,
     };
   }
 
@@ -796,10 +969,13 @@ export class Game {
   private closeDrawers(): void {
     this.craftOpen = false;
     this.buildOpen = false;
+    this.chestOpen = false;
+    this.activeChest = null;
   }
 
   private cancelPlace(): void {
     this.placeMode = null;
+    this.placingHeavy = false;
     this.clearGhost();
     this.toastMsg("Placement cancelled.");
   }
@@ -835,6 +1011,9 @@ export class Game {
     else if (mode === "cabin") group = makeCabin(1);
     else if (mode === "gate") group = makeGate();
     else if (mode === "workbench") group = makeWorkbench();
+    else if (mode === "chest") group = makeChest();
+    else if (mode === "forge") group = makeForge();
+    else if (mode === "dryrack") group = makeMeatRack();
     else group = makeDryingRack();
     group.traverse((obj) => {
       const light = obj as THREE.Light;
@@ -895,12 +1074,14 @@ export class Game {
     if (name === "craft") {
       this.craftOpen = !this.craftOpen;
       this.buildOpen = false;
+      this.chestOpen = false;
       this.placeMode = null;
       this.clearGhost();
     }
     if (name === "build") {
       this.buildOpen = !this.buildOpen;
       this.craftOpen = false;
+      this.chestOpen = false;
       if (!this.buildOpen) {
         this.placeMode = null;
         this.clearGhost();
@@ -923,13 +1104,15 @@ export class Game {
     this.audio.click();
     if (id === "upgrade") {
       if (this.cabinLevel < 1) return this.toastMsg("Build the log cabin first.");
-      if (this.cabinLevel > 1) return this.toastMsg("Cabin already upgraded.");
-      if (this.wood < 8 || this.pelts < 3) return this.toastMsg("Need 8 wood and 3 pelts.");
+      if (this.cabinLevel > 1) return this.toastMsg("The lodge already stands.");
+      if (this.wood < 8 || this.stone < 6 || this.iron < 2) return this.toastMsg("Need 8 wood, 6 stone, and 2 iron.");
       this.wood -= 8;
-      this.pelts -= 3;
+      this.stone -= 6;
+      this.iron -= 2;
       this.cabinLevel = 2;
+      this.cabinDoorHp = 70;
       this.rebuildCabin();
-      this.toastMsg("Cabin upgraded. Warmth and rest improved.");
+      this.toastMsg("Stone-Chimney Lodge raised. Stronger walls, warmer hearth.");
       return;
     }
     if (id === "fire") {
@@ -950,6 +1133,9 @@ export class Game {
       lantern: "lantern",
       workbench: "workbench",
       rack: "rack",
+      dryrack: "dryrack",
+      chest: "chest",
+      forge: "forge",
       trap: "trap",
     };
     const mode = modes[id];
@@ -968,8 +1154,20 @@ export class Game {
     }
     const { phase } = this.phaseInfo();
     if (phase === "day" || phase === "dawn") {
-      this.tool = this.tool === "bow" ? "axe" : "bow";
-      this.toastMsg(this.tool === "bow" ? (this.hasRecurve ? "Recurve bow ready." : "Hunting bow ready.") : "Axe ready.");
+      if (this.tool === "axe") this.tool = "bow";
+      else if (this.tool === "bow" && this.hasIronSpear) this.tool = "spear";
+      else this.tool = "axe";
+      this.toastMsg(
+        this.tool === "bow"
+          ? this.hasReinforcedBow
+            ? "Reinforced bow ready."
+            : this.hasRecurve
+              ? "Recurve bow ready."
+              : "Hunting bow ready."
+          : this.tool === "spear"
+            ? "Iron spear ready."
+            : "Axe ready.",
+      );
     } else {
       this.tryRest();
     }
@@ -990,8 +1188,9 @@ export class Game {
     const { phase } = this.phaseInfo();
     const night = phase === "night" || phase === "dusk";
     if (night) this.cycleT = CYCLE - 0.1;
-    this.health = clamp(this.health + 18 + this.cabinLevel * 6 + (inside ? 8 : 0), 0, 100);
-    this.warmth = clamp(this.warmth + 22 + (inside ? 10 : 0), 0, 100);
+    const lodgeBonus = this.cabinLevel > 1 ? 10 : 0;
+    this.health = clamp(this.health + 18 + this.cabinLevel * 6 + (inside ? 8 : 0) + lodgeBonus, 0, 100);
+    this.warmth = clamp(this.warmth + 22 + (inside ? 10 : 0) + (this.cabinLevel > 1 ? 8 : 0), 0, 100);
     this.hunger = clamp(this.hunger + (inside ? 14 : -8), 0, 100);
     this.toastMsg(
       inside
@@ -1057,25 +1256,157 @@ export class Game {
       this.cookMeat();
     } else if (id === "eat") {
       this.eatMeat();
+    } else if (id === "eatraw") {
+      this.eatRaw();
+    } else if (id === "jerky") {
+      this.dryJerky();
+    } else if (id === "eatjerky") {
+      this.eatJerky();
+    } else if (id === "ironaxe") {
+      this.craftIronAxe();
+    } else if (id === "spear") {
+      this.craftSpear();
+    } else if (id === "reinbow") {
+      this.craftReinforcedBow();
+    } else if (id === "heavytrap") {
+      if (!this.hasForge()) return this.toastMsg("Build a smithing forge first.");
+      if (this.iron < 2 || this.hardwood < 1) return this.toastMsg("Need 2 iron and 1 hardwood.");
+      this.placeMode = "trap";
+      this.placingHeavy = true;
+      this.placeYaw = 0;
+      this.craftOpen = false;
+      this.toastMsg("Tap the snow to set a heavy bear trap.");
+    } else if (id === "alphacoat") {
+      this.craftAlphaCoat();
     }
   }
 
+  private nearHearth(): boolean {
+    if (this.cabinLevel <= 0) return false;
+    const hearth = this.cabinWorld(-1.55, -CABIN_HZ + 0.7);
+    return dist(this.playerX, this.playerZ, hearth.x, hearth.z) < 2.6 || this.playerInsideCabin();
+  }
+
+  private nearFireOrHearth(): boolean {
+    return dist(this.playerX, this.playerZ, 0, 0) < 4.5 || this.nearHearth();
+  }
+
   private cookMeat(): void {
-    if (dist(this.playerX, this.playerZ, 0, 0) > 4.5) return this.toastMsg("Cook at the campfire.");
-    if (this.fuel < 4) return this.toastMsg("The fire is too weak to cook.");
-    if (this.rawMeat < 1) return this.toastMsg("No raw venison.");
+    if (!this.nearFireOrHearth()) return this.toastMsg("Roast at the campfire or cabin hearth.");
+    if (this.fuel < 4 && !this.nearHearth()) return this.toastMsg("The fire is too weak to cook.");
+    if (this.rawMeat < 1) return this.toastMsg("No raw meat.");
     this.rawMeat -= 1;
     this.cookedMeat += 1;
-    this.toastMsg("Venison cooked over the fire.");
+    this.audio.sizzle();
+    this.toastMsg("Meat roasted. The sizzle cuts the cold.");
   }
 
   private eatMeat(): void {
-    if (this.cookedMeat < 1) return this.toastMsg("No cooked meat.");
+    if (this.cookedMeat < 1) return this.toastMsg("No roasted meat.");
     this.cookedMeat -= 1;
-    this.hunger = clamp(this.hunger + 28, 0, 100);
-    this.health = clamp(this.health + 16, 0, 100);
+    this.hunger = clamp(this.hunger + 40, 0, 100);
+    this.health = clamp(this.health + 24, 0, 100);
+    this.warmth = clamp(this.warmth + 12, 0, 100);
     this.audio.pickup();
-    this.toastMsg("You eat and feel stronger.");
+    this.toastMsg("Roasted meat warms and restores you.");
+  }
+
+  private eatRaw(): void {
+    if (this.rawMeat < 1) return this.toastMsg("No raw meat.");
+    this.rawMeat -= 1;
+    this.hunger = clamp(this.hunger + 12, 0, 100);
+    this.health = clamp(this.health + 4, 0, 100);
+    this.audio.pickup();
+    this.toastMsg("Raw meat takes the edge off hunger.");
+  }
+
+  private nearProp(kind: PropState["kind"], range = 2.6): PropState | null {
+    let best: PropState | null = null;
+    let bestD = range;
+    for (const p of this.props) {
+      if (p.kind !== kind) continue;
+      const d = dist(this.playerX, this.playerZ, p.x, p.z);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  private dryJerky(): void {
+    if (!this.nearProp("dryrack")) return this.toastMsg("Dry meat at a drying rack.");
+    if (this.rawMeat < 1) return this.toastMsg("No raw meat.");
+    this.rawMeat -= 1;
+    this.jerky += 1;
+    this.audio.pickup();
+    this.toastMsg("Jerky dried for the trail.");
+  }
+
+  private eatJerky(): void {
+    if (this.jerky < 1) return this.toastMsg("No jerky.");
+    this.jerky -= 1;
+    this.hunger = clamp(this.hunger + 32, 0, 100);
+    this.health = clamp(this.health + 14, 0, 100);
+    this.warmth = clamp(this.warmth + 4, 0, 100);
+    this.audio.pickup();
+    this.toastMsg("Jerky ration eaten.");
+  }
+
+  private hasForge(): boolean {
+    return this.props.some((p) => p.kind === "forge");
+  }
+
+  private craftIronAxe(): void {
+    if (!this.hasForge()) return this.toastMsg("Build a smithing forge first.");
+    if (this.hasIronAxe) return this.toastMsg("Iron axe already forged.");
+    if (this.iron < 2 || this.hardwood < 2) return this.toastMsg("Need 2 iron and 2 hardwood.");
+    this.iron -= 2;
+    this.hardwood -= 2;
+    this.hasIronAxe = true;
+    this.hasReinforcedAxe = true;
+    this.tool = "axe";
+    this.audio.forge();
+    this.toastMsg("Iron axe forged.");
+  }
+
+  private craftSpear(): void {
+    if (!this.hasForge()) return this.toastMsg("Build a smithing forge first.");
+    if (this.hasIronSpear) {
+      this.tool = "spear";
+      return this.toastMsg("Iron spear ready.");
+    }
+    if (this.iron < 2 || this.hardwood < 1) return this.toastMsg("Need 2 iron and 1 hardwood.");
+    this.iron -= 2;
+    this.hardwood -= 1;
+    this.hasIronSpear = true;
+    this.tool = "spear";
+    this.audio.forge();
+    this.toastMsg("Iron spear forged.");
+  }
+
+  private craftReinforcedBow(): void {
+    if (!this.hasForge()) return this.toastMsg("Build a smithing forge first.");
+    if (this.hasReinforcedBow) return this.toastMsg("Reinforced bow already forged.");
+    if (this.iron < 2 || this.hardwood < 2 || this.flint < 1) return this.toastMsg("Need 2 iron, 2 hardwood, and 1 flint.");
+    this.iron -= 2;
+    this.hardwood -= 2;
+    this.flint -= 1;
+    this.hasReinforcedBow = true;
+    this.hasRecurve = true;
+    this.tool = "bow";
+    this.audio.forge();
+    this.toastMsg("Reinforced bow forged.");
+  }
+
+  private craftAlphaCoat(): void {
+    if (this.hasAlphaCoat) return this.toastMsg("You already wear the Alpha Fur Coat.");
+    if (!this.hasTrophyPelt) return this.toastMsg("Need the Grizzly Trophy Pelt.");
+    this.hasTrophyPelt = false;
+    this.hasAlphaCoat = true;
+    this.hasCloak = true;
+    this.playerVis.cloak.visible = true;
+    this.toastMsg("Alpha Fur Coat crafted. Maximum warmth and defense.");
   }
 
   private interact(): void {
@@ -1084,13 +1415,35 @@ export class Game {
       return;
     }
     if (this.playerInsideCabin()) {
-      this.tryRest();
+      if (this.rawMeat > 0) this.cookMeat();
+      else this.tryRest();
+      return;
+    }
+    const chest = this.nearProp("chest", 2.4);
+    if (chest) {
+      this.activeChest = chest;
+      if (!chest.chest) chest.chest = emptyChestContents();
+      this.chestOpen = true;
+      this.craftOpen = false;
+      this.buildOpen = false;
+      return;
+    }
+    if (this.nearProp("dryrack", 2.4) && this.rawMeat > 0) {
+      this.dryJerky();
+      return;
+    }
+    if (dist(this.playerX, this.playerZ, FISH_HOLE.x, FISH_HOLE.z) < 2.8) {
+      this.tryFish();
       return;
     }
     const dFire = dist(this.playerX, this.playerZ, 0, 0);
     if (dFire < 4.4) {
       if (this.rawMeat > 0 && this.fuel >= 4) this.cookMeat();
       else this.stoke();
+      return;
+    }
+    if (this.nearHearth() && this.rawMeat > 0) {
+      this.cookMeat();
       return;
     }
     if (dist(this.playerX, this.playerZ, 31.2, 30.4) < 3.2) {
@@ -1107,7 +1460,64 @@ export class Game {
       }
     }
     if (this.cookedMeat > 0 && this.hunger < 70) this.eatMeat();
+    else if (this.jerky > 0 && this.hunger < 70) this.eatJerky();
     else this.toastMsg("Nothing to use here.");
+  }
+
+  private tryFish(): void {
+    if (this.fishCd > 0) return this.toastMsg("The hole needs a moment.");
+    this.fishCd = 2.4;
+    this.audio.splash();
+    if (Math.random() < 0.72) {
+      this.rawMeat += 1;
+      this.toastMsg("Trout pulled from the ice hole.");
+    } else this.toastMsg("The line comes up empty.");
+  }
+
+  private chestAction(id: string): void {
+    const chest = this.activeChest;
+    if (!chest) return;
+    if (!chest.chest) chest.chest = emptyChestContents();
+    const [op, key] = id.split(":") as ["stash" | "take", keyof ChestContents];
+    if (op === "stash") this.moveChest(key, 1, chest.chest);
+    else this.moveChest(key, -1, chest.chest);
+  }
+
+  private bagCount(key: keyof ChestContents): number {
+    if (key === "wood") return this.wood;
+    if (key === "stone") return this.stone;
+    if (key === "iron") return this.iron;
+    if (key === "pelts") return this.pelts;
+    if (key === "rawMeat") return this.rawMeat;
+    if (key === "cookedMeat") return this.cookedMeat;
+    if (key === "jerky") return this.jerky;
+    if (key === "flint") return this.flint;
+    return this.hardwood;
+  }
+
+  private addBag(key: keyof ChestContents, n: number): void {
+    if (key === "wood") this.wood += n;
+    else if (key === "stone") this.stone += n;
+    else if (key === "iron") this.iron += n;
+    else if (key === "pelts") this.pelts += n;
+    else if (key === "rawMeat") this.rawMeat += n;
+    else if (key === "cookedMeat") this.cookedMeat += n;
+    else if (key === "jerky") this.jerky += n;
+    else if (key === "flint") this.flint += n;
+    else this.hardwood += n;
+  }
+
+  private moveChest(key: keyof ChestContents, dir: number, box: ChestContents): void {
+    if (dir > 0) {
+      if (this.bagCount(key) < 1) return this.toastMsg("Nothing to stash.");
+      this.addBag(key, -1);
+      box[key] += 1;
+    } else {
+      if (box[key] < 1) return this.toastMsg("Chest slot is empty.");
+      box[key] -= 1;
+      this.addBag(key, 1);
+    }
+    this.audio.pickup();
   }
 
   private stoke(): void {
@@ -1144,11 +1554,19 @@ export class Game {
       this.audio.chop();
       this.toastMsg("Palisade raised.");
     } else if (this.placeMode === "trap") {
-      if (this.wood < 2 || this.pelts < 1) return this.toastMsg("Need 2 wood and 1 pelt.");
-      this.wood -= 2;
-      this.pelts -= 1;
-      this.addTrap({ id: this.id(), x, z, armed: true, snapT: 0, yaw });
-      this.toastMsg("Bear trap set.");
+      if (this.placingHeavy) {
+        if (this.iron < 2 || this.hardwood < 1) return this.toastMsg("Need 2 iron and 1 hardwood.");
+        this.iron -= 2;
+        this.hardwood -= 1;
+        this.addTrap({ id: this.id(), x, z, armed: true, snapT: 0, yaw, heavy: true });
+        this.toastMsg("Heavy bear trap set.");
+      } else {
+        if (this.wood < 2 || this.pelts < 1) return this.toastMsg("Need 2 wood and 1 pelt.");
+        this.wood -= 2;
+        this.pelts -= 1;
+        this.addTrap({ id: this.id(), x, z, armed: true, snapT: 0, yaw });
+        this.toastMsg("Bear trap set.");
+      }
     } else if (this.placeMode === "lantern") {
       if (this.wood < 2 || this.pelts < 1) return this.toastMsg("Need 2 wood and 1 pelt.");
       this.wood -= 2;
@@ -1190,6 +1608,24 @@ export class Game {
       this.pelts -= 1;
       this.addProp({ id: this.id(), kind: "rack", x, z, yaw, hp: 16 });
       this.toastMsg("Pelt rack raised.");
+    } else if (this.placeMode === "dryrack") {
+      if (this.wood < 4) return this.toastMsg("Need 4 wood for a drying rack.");
+      this.wood -= 4;
+      this.addProp({ id: this.id(), kind: "dryrack", x, z, yaw, hp: 16 });
+      this.toastMsg("Drying rack raised.");
+    } else if (this.placeMode === "chest") {
+      if (this.wood < 5 || this.iron < 1) return this.toastMsg("Need 5 wood and 1 iron.");
+      this.wood -= 5;
+      this.iron -= 1;
+      this.addProp({ id: this.id(), kind: "chest", x, z, yaw, hp: 18, chest: emptyChestContents() });
+      this.toastMsg("Storage chest set down.");
+    } else if (this.placeMode === "forge") {
+      if (this.stone < 6 || this.iron < 3 || this.hardwood < 2) return this.toastMsg("Need 6 stone, 3 iron, and 2 hardwood.");
+      this.stone -= 6;
+      this.iron -= 3;
+      this.hardwood -= 2;
+      this.addProp({ id: this.id(), kind: "forge", x, z, yaw, hp: 28 });
+      this.toastMsg("Smithing forge lit. Iron gear unlocked.");
     }
     this.resolvePlayerCollision();
   }
@@ -1205,7 +1641,7 @@ export class Game {
 
   private addTrap(t: TrapState): void {
     this.traps.push(t);
-    const mesh = makeTrap(t.armed);
+    const mesh = makeTrap(t.armed, !!t.heavy);
     mesh.position.set(t.x, 0, t.z);
     mesh.rotation.y = t.yaw ?? 0;
     this.scene.add(mesh);
@@ -1232,15 +1668,26 @@ export class Game {
 
   private addProp(p: PropState): void {
     this.props.push(p);
-    const mesh = p.kind === "gate" ? makeGate() : p.kind === "workbench" ? makeWorkbench() : makeDryingRack();
+    const mesh =
+      p.kind === "gate"
+        ? makeGate()
+        : p.kind === "workbench"
+          ? makeWorkbench()
+          : p.kind === "chest"
+            ? makeChest()
+            : p.kind === "forge"
+              ? makeForge()
+              : p.kind === "dryrack"
+                ? makeMeatRack()
+                : makeDryingRack();
     mesh.position.set(p.x, 0, p.z);
     mesh.rotation.y = p.yaw;
     this.scene.add(mesh);
     this.propMeshes.set(p.id, mesh);
   }
 
-  private nearestRock(): { x: number; z: number; r: number } | null {
-    let best: { x: number; z: number; r: number } | null = null;
+  private nearestRock(): RockState | null {
+    let best: RockState | null = null;
     let bestD = 4.2;
     for (const r of this.rocks) {
       const d = dist(this.playerX, this.playerZ, r.x, r.z);
@@ -1283,19 +1730,31 @@ export class Game {
       this.attackCd = 0.38;
       this.audio.chop();
       this.spawnChips(rock.x, rock.z);
-      this.stone += 1;
-      this.audio.pickup();
-      this.toastMsg("Stone chipped free.");
+      this.harvestRock(rock);
       return;
     }
     this.toastMsg("Walk up to a pine or rock, then Chop.");
   }
 
+  private harvestRock(rock: RockState): void {
+    this.audio.pickup();
+    if (rock.kind === "iron") {
+      this.iron += 1;
+      this.toastMsg("Iron ore broken free.");
+    } else if (rock.kind === "flint") {
+      this.flint += 1;
+      this.toastMsg("Flint chipped free.");
+    } else {
+      this.stone += 1;
+      this.toastMsg("Stone chipped free.");
+    }
+  }
+
   private hitTree(t: TreeState): void {
-    this.attackCd = this.hasReinforcedAxe ? 0.28 : 0.38;
+    this.attackCd = this.hasIronAxe ? 0.22 : this.hasReinforcedAxe ? 0.28 : 0.38;
     this.swingT = 0.28;
     this.audio.chop();
-    t.hp -= this.hasReinforcedAxe ? 2 : 1;
+    t.hp -= this.hasIronAxe ? 3 : this.hasReinforcedAxe ? 2 : 1;
     this.shake = 0.14;
     const mesh = this.treeMeshes.get(t.id);
     if (mesh) mesh.rotation.z = (Math.random() - 0.5) * 0.12;
@@ -1308,12 +1767,13 @@ export class Game {
     this.treesChopped += 1;
     const mesh = this.treeMeshes.get(t.id);
     if (mesh) this.falling.push({ mesh, t: 0, tree: t });
-    const n = 4 + Math.floor(Math.random() * 3);
+    const n = (t.hardwood ? 6 : 4) + Math.floor(Math.random() * 3);
     const dropX = t.x + (this.playerX - t.x) * 0.35;
     const dropZ = t.z + (this.playerZ - t.z) * 0.35;
-    this.addPickup("wood", dropX, dropZ, n);
+    this.addPickup(t.hardwood ? "hardwood" : "wood", dropX, dropZ, n);
     if (dist(this.playerX, this.playerZ, dropX, dropZ) < 5.2) {
-      this.wood += n;
+      if (t.hardwood) this.hardwood += n;
+      else this.wood += n;
       const last = this.pickups[this.pickups.length - 1];
       if (last?.kind === "wood") {
         last.amount = 0;
@@ -1322,9 +1782,9 @@ export class Game {
         this.pickups = this.pickups.filter((p) => p.amount > 0);
       }
       this.audio.pickup();
-      this.toastMsg(`Pine felled. +${n} wood.`);
+      this.toastMsg(t.hardwood ? `Ancient pine felled. +${n} hardwood.` : `Pine felled. +${n} wood.`);
     } else {
-      this.toastMsg(`Pine felled. +${n} wood nearby.`);
+      this.toastMsg(t.hardwood ? `Ancient pine felled. +${n} hardwood nearby.` : `Pine felled. +${n} wood nearby.`);
     }
   }
 
@@ -1347,7 +1807,7 @@ export class Game {
     return this.floors.some((f) => dist(this.playerX, this.playerZ, f.x, f.z) < 1.05);
   }
 
-  private addPickup(kind: Pickup["kind"], x: number, z: number, amount: number): void {
+  private addPickup(kind: PickupKind, x: number, z: number, amount: number): void {
     const p: Pickup = { id: this.id(), kind, x, z, amount };
     this.pickups.push(p);
     const mesh = makePickup(kind);
@@ -1366,7 +1826,7 @@ export class Game {
     const now = performance.now();
     const dt = Math.min(0.05, (now - this.lastT) / 1000);
     this.lastT = now;
-    const drawersOpen = this.craftOpen || this.buildOpen;
+    const drawersOpen = this.craftOpen || this.buildOpen || this.chestOpen;
     this.input.setGameplayActive(this.screen === "play" && !drawersOpen);
     this.input.setPlaceMode(!!this.placeMode);
     this.input.beginFrame();
@@ -1410,12 +1870,17 @@ export class Game {
       this.onDawn();
     }
     const { phase } = this.phaseInfo();
+    if (phase === "dusk" && !this.duskWarned) {
+      this.warnDusk();
+      this.duskWarned = true;
+    }
     if ((phase === "dusk" || phase === "night") && !this.nightSpawned) {
       this.spawnWolves();
       this.nightSpawned = true;
     }
     if (phase === "day" && this.wolves.length) this.despawnWolves();
 
+    this.fishCd = Math.max(0, this.fishCd - dt);
     this.handleInput(dt);
     this.updatePlayer(dt);
     this.updateDeer(dt);
@@ -1443,7 +1908,28 @@ export class Game {
     }
   }
 
+  private warnDusk(): void {
+    const event = this.nightEvent();
+    if (event === "blizzard") this.toastMsg("Dusk warning: a whiteout blizzard is coming.");
+    else if (event === "bloodmoon") this.toastMsg("Dusk warning: a blood moon wolf raid approaches.");
+    else if (event === "grizzly") this.toastMsg("Dusk warning: the Alpha Grizzly hunts tonight.");
+    else this.toastMsg("Dusk settles. Get back to the fire.");
+    this.audio.howl();
+  }
+
+  private duskBannerText(): string {
+    const { phase } = this.phaseInfo();
+    if (phase !== "dusk" && phase !== "night") return "";
+    const event = this.nightEvent();
+    if (event === "blizzard") return "Whiteout Blizzard — stay in the light";
+    if (event === "bloodmoon") return "Blood Moon — wolves claw the walls";
+    if (event === "grizzly") return "Night 5 — Alpha Grizzly Hunt";
+    return phase === "dusk" ? "Dusk — night is closing in" : "";
+  }
+
   private onDawn(): void {
+    this.duskWarned = false;
+    this.cabinDoorHp = this.cabinLevel > 1 ? 70 : 40;
     this.toastMsg(`Day ${this.day}. The woods are quiet again.`);
     for (const t of this.trees) {
       if (t.felled && Math.random() < 0.45) {
@@ -1458,7 +1944,8 @@ export class Game {
 
   private spawnWolves(): void {
     const blizzard = this.isBlizzard();
-    const count = 2 + Math.min(6, this.day) + (blizzard ? 2 : 0);
+    const blood = this.isBloodMoon();
+    const count = 2 + Math.min(6, this.day) + (blizzard ? 2 : 0) + (blood ? 3 : 0);
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + Math.random();
       const r = 22 + Math.random() * 8;
@@ -1480,8 +1967,31 @@ export class Game {
       this.scene.add(mesh);
       this.wolfMeshes.set(w.id, mesh);
     }
+    for (let i = 0; i < 2; i++) {
+      const w: WolfState = {
+        id: this.id(),
+        x: DEEP_TIMBER.x + (i === 0 ? -3 : 4),
+        z: DEEP_TIMBER.z + (i === 0 ? 2 : -3),
+        yaw: 0,
+        hp: 8 + Math.floor(this.day / 2),
+        alive: true,
+        stunned: 0,
+        attackCd: 0,
+        target: "wander",
+        alpha: true,
+      };
+      this.wolves.push(w);
+      const mesh = makeWolf();
+      mesh.scale.setScalar(1.48);
+      mesh.position.set(w.x, 0, w.z);
+      this.scene.add(mesh);
+      this.wolfMeshes.set(w.id, mesh);
+    }
     this.audio.growl();
-    this.toastMsg(blizzard ? "Blizzard night. Wolves close in." : "Wolves prowl beyond the firelight.");
+    if (blood) this.audio.howl();
+    this.toastMsg(
+      blizzard ? "Whiteout night. Wolves close in." : blood ? "Blood moon raid. Hold the palisade." : "Wolves prowl beyond the firelight.",
+    );
   }
 
   private despawnWolves(): void {
@@ -1495,7 +2005,7 @@ export class Game {
 
   private handleEscape(): void {
     if (this.screen === "play") {
-      if (this.craftOpen || this.buildOpen) {
+      if (this.craftOpen || this.buildOpen || this.chestOpen) {
         this.closeDrawers();
         return;
       }
@@ -1516,7 +2026,7 @@ export class Game {
   private updateMusicMood(): void {
     const { phase } = this.phaseInfo();
     if (this.isBlizzard()) this.audio.setMood("blizzard");
-    else if (phase === "night" || phase === "dusk") this.audio.setMood("night");
+    else if (this.isBloodMoon() || phase === "night" || phase === "dusk") this.audio.setMood("night");
     else this.audio.setMood("day");
   }
 
@@ -1525,6 +2035,7 @@ export class Game {
     if (s.craftPressed) this.onHudAction("craft");
     if (s.buildPressed) this.onHudAction("build");
     if (s.trapsPressed) this.onHudAction("traps");
+    if (s.stalkPressed) this.toggleStalk();
     if (this.placeMode && s.rotateDelta) this.rotatePlace(s.rotateDelta);
     if (!this.placeMode && s.fifthPressed) this.fifthAction();
     if (s.chopPressed || s.chop || s.chopHeld) {
@@ -1535,7 +2046,9 @@ export class Game {
       }
     } else this.chopHold = 0;
     if (s.cycleTool) {
-      const order: Tool[] = this.hasTorch ? ["axe", "bow", "torch"] : ["axe", "bow"];
+      const order: Tool[] = ["axe", "bow"];
+      if (this.hasIronSpear) order.push("spear");
+      if (this.hasTorch) order.push("torch");
       const i = order.indexOf(this.tool);
       this.tool = order[(i + s.cycleTool + order.length) % order.length]!;
       if (this.tool === "torch") this.torchLit = true;
@@ -1548,11 +2061,59 @@ export class Game {
     if (this.placeMode && s.pointerPressed) {
       this.tryPlace(this.placeMode === "floor" ? this.ghostX : this.aimPoint.x, this.placeMode === "floor" ? this.ghostZ : this.aimPoint.z);
     } else if (!this.placeMode) {
-      const mouseAttack = !s.touchPointer && (s.pointerPressed || (s.pointerDown && this.attackCd <= 0));
-      const heldAttack = (s.attackHeld || s.attack) && this.attackCd <= 0;
-      if (s.attackPressed || heldAttack || mouseAttack) this.attack();
+      this.handleAttack(dt);
     }
-    void dt;
+  }
+
+  private toggleStalk(): void {
+    this.stalking = !this.stalking;
+    this.toastMsg(this.stalking ? "Stalking. Footfalls soften." : "Standing tall again.");
+  }
+
+  private handleAttack(dt: number): void {
+    const s = this.input.state;
+    const holding = s.attack || s.attackHeld || (!s.touchPointer && s.pointerDown);
+    if (this.tool === "bow") {
+      if ((s.attackPressed || (!s.touchPointer && s.pointerPressed)) && this.attackCd <= 0) {
+        this.bowDrawing = true;
+        this.bowCharge = 0;
+      }
+      if (this.bowDrawing && holding) {
+        this.bowCharge = Math.min(1, this.bowCharge + dt / 0.85);
+      }
+      if (this.bowDrawing && (s.attackReleased || (!holding && this.bowCharge >= 0))) {
+        const charge = this.bowCharge;
+        this.bowDrawing = false;
+        this.bowCharge = 0;
+        this.fireBow(charge);
+      }
+      return;
+    }
+    const mouseAttack = !s.touchPointer && (s.pointerPressed || (s.pointerDown && this.attackCd <= 0));
+    const heldAttack = (s.attackHeld || s.attack) && this.attackCd <= 0;
+    if (s.attackPressed || heldAttack || mouseAttack) this.attack();
+  }
+
+  private fireBow(charge: number): void {
+    if (this.attackCd > 0) return;
+    this.swingT = 0.28;
+    const drawn = charge > 0.18;
+    this.attackCd = this.hasReinforcedBow ? 0.36 : this.hasRecurve ? 0.42 : 0.58;
+    const speed = (this.hasReinforcedBow ? 32 : this.hasRecurve ? 28 : 22) * (drawn ? 1.18 + charge * 0.28 : 1);
+    const yaw = this.playerYaw;
+    const mesh = makeArrow();
+    mesh.position.set(this.playerX, 1.0, this.playerZ);
+    this.scene.add(mesh);
+    this.arrows.push({
+      mesh,
+      x: this.playerX,
+      z: this.playerZ,
+      vx: Math.sin(yaw) * speed,
+      vz: Math.cos(yaw) * speed,
+      life: (this.hasReinforcedBow ? 1.45 : this.hasRecurve ? 1.3 : 0.95) * (drawn ? 1.15 : 1),
+      dmg: (this.hasReinforcedBow ? 3.1 : this.hasRecurve ? 2.4 : 1.5) * (drawn ? 1.15 + charge * 0.85 : 1),
+    });
+    this.audio.bow();
   }
 
   private updateAim(): void {
@@ -1581,29 +2142,13 @@ export class Game {
     if (this.attackCd > 0) return;
     this.swingT = 0.28;
     if (this.tool === "bow") {
-      this.attackCd = this.hasRecurve ? 0.42 : 0.58;
-      const speed = this.hasRecurve ? 28 : 22;
-      const yaw = this.playerYaw;
-      const mesh = makeArrow();
-      mesh.position.set(this.playerX, 1.0, this.playerZ);
-      this.scene.add(mesh);
-      this.arrows.push({
-        mesh,
-        x: this.playerX,
-        z: this.playerZ,
-        vx: Math.sin(yaw) * speed,
-        vz: Math.cos(yaw) * speed,
-        life: this.hasRecurve ? 1.3 : 0.95,
-        dmg: this.hasRecurve ? 2.4 : 1.5,
-      });
-      this.audio.bow();
+      this.fireBow(0);
       return;
     }
-    this.attackCd = this.hasReinforcedAxe ? 0.32 : 0.42;
+    this.attackCd = this.tool === "spear" ? 0.38 : this.hasIronAxe ? 0.26 : this.hasReinforcedAxe ? 0.32 : 0.42;
     this.audio.chop();
-    const reach = 2.3;
-    const fx = this.playerX + Math.sin(this.playerYaw) * 1.3;
-    const fz = this.playerZ + Math.cos(this.playerYaw) * 1.3;
+    const fx = this.playerX + Math.sin(this.playerYaw) * (this.tool === "spear" ? 1.8 : 1.3);
+    const fz = this.playerZ + Math.cos(this.playerYaw) * (this.tool === "spear" ? 1.8 : 1.3);
     for (const t of this.trees) {
       if (!t.felled && dist(this.playerX, this.playerZ, t.x, t.z) < 3.0) {
         this.hitTree(t);
@@ -1611,14 +2156,13 @@ export class Game {
       }
     }
     const rock = this.nearestRock();
-    if (rock) {
+    if (rock && this.tool !== "spear") {
       this.spawnChips(rock.x, rock.z);
-      this.stone += 1;
-      this.audio.pickup();
-      this.toastMsg("Stone chipped free.");
+      this.harvestRock(rock);
       return;
     }
-    const dmg = this.hasReinforcedAxe ? 2.2 : 1.3;
+    const reach = this.tool === "spear" ? 3.1 : 2.3;
+    const dmg = this.tool === "spear" ? 2.6 : this.hasIronAxe ? 2.8 : this.hasReinforcedAxe ? 2.2 : 1.3;
     for (const d of this.deer) {
       if (d.alive && dist(fx, fz, d.x, d.z) < reach) {
         this.hitDeer(d, dmg);
@@ -1646,9 +2190,9 @@ export class Game {
       this.deerHunted += 1;
       const mesh = this.deerMeshes.get(d.id);
       if (mesh) mesh.visible = false;
-      this.addPickup("meat", d.x, d.z, 1);
+      this.addPickup("meat", d.x, d.z, d.kind === "elk" ? 2 : 1);
       this.addPickup("pelt", d.x + 0.5, d.z + 0.3, 1);
-      this.toastMsg("Stag down. Venison and pelt dropped.");
+      this.toastMsg(d.kind === "elk" ? "Elk down. Extra meat and a pelt." : "Stag down. Venison and pelt dropped.");
     }
   }
 
@@ -1673,8 +2217,10 @@ export class Game {
       this.bear.alive = false;
       this.bearMesh.visible = false;
       this.addPickup("pelt", this.bear.x, this.bear.z, 3);
+      this.addPickup("trophy", this.bear.x + 0.4, this.bear.z + 0.4, 1);
       this.addPickup("iron", this.bear.x + 0.8, this.bear.z, 2);
-      this.toastMsg("The Alpha Grizzly falls. The sled is yours.");
+      this.hasTrophyPelt = true;
+      this.toastMsg("The Alpha Grizzly falls. Trophy pelt claimed.");
     }
   }
 
@@ -1685,7 +2231,7 @@ export class Game {
 
   private updatePlayer(dt: number): void {
     const s = this.input.state;
-    const speed = this.onFloor() ? 7.3 : 6.4;
+    const speed = (this.onFloor() ? 7.3 : 6.4) * (this.stalking ? 0.62 : 1);
     const world = this.screenToWorld(s.moveX, s.moveZ);
     const targetX = world.x * speed;
     const targetZ = world.z * speed;
@@ -1720,17 +2266,26 @@ export class Game {
     this.attackCd = Math.max(0, this.attackCd - dt);
     this.swingT = Math.max(0, this.swingT - dt);
     const moving = Math.hypot(s.moveX, s.moveZ) > 0.1;
-    const stride = moving ? Math.sin(performance.now() * 0.012) : 0;
-    const bob = moving ? Math.abs(stride) * 0.045 : 0;
+    const strideRate = this.stalking ? 0.008 : 0.012;
+    const stride = moving ? Math.sin(performance.now() * strideRate) : 0;
+    const bob = moving ? Math.abs(stride) * (this.stalking ? 0.02 : 0.045) : 0;
+    const crouch = this.stalking ? 0.72 : 1;
+    this.playerVis.group.scale.set(1.92, 1.92 * crouch, 1.92);
     this.playerVis.group.position.set(this.playerX, bob, this.playerZ);
     this.playerVis.group.rotation.y = this.playerYaw;
     this.playerVis.legL.rotation.x = stride * 0.55;
     this.playerVis.legR.rotation.x = -stride * 0.55;
     this.playerVis.axe.visible = this.tool === "axe";
     this.playerVis.bow.visible = this.tool === "bow";
+    this.playerVis.spear.visible = this.tool === "spear";
     this.playerVis.torch.visible = this.tool === "torch" && this.torchLit;
-    this.playerVis.cloak.visible = this.hasCloak;
+    this.playerVis.cloak.visible = this.hasCloak || this.hasAlphaCoat;
     this.playerVis.axe.rotation.x = this.swingT > 0 ? -1.2 * (this.swingT / 0.28) : 0;
+    this.chargeRing.visible = this.bowDrawing;
+    this.chargeRing.position.set(this.playerX, 0.08, this.playerZ);
+    const ringMat = this.chargeRing.material as THREE.MeshBasicMaterial;
+    ringMat.opacity = this.bowDrawing ? 0.25 + this.bowCharge * 0.7 : 0;
+    this.chargeRing.scale.setScalar(0.85 + this.bowCharge * 0.45);
   }
 
   private resolvePlayerCollision(): void {
@@ -1868,7 +2423,8 @@ export class Game {
     for (const d of this.deer) {
       if (!d.alive) continue;
       d.wanderT -= dt;
-      const flee = dist(d.x, d.z, this.playerX, this.playerZ) < 7;
+      const spook = this.stalking ? 2.6 : 7;
+      const flee = dist(d.x, d.z, this.playerX, this.playerZ) < spook;
       if (flee) {
         d.tx = d.x + (d.x - this.playerX);
         d.tz = d.z + (d.z - this.playerZ);
@@ -1884,10 +2440,48 @@ export class Game {
       d.x = clamp(d.x + (dx / m) * spd * dt, -MAP, MAP);
       d.z = clamp(d.z + (dz / m) * spd * dt, -MAP, MAP);
       d.yaw = Math.atan2(dx, dz);
+      d.trackT = (d.trackT ?? 0) + dt;
+      if (d.trackT > 0.55) {
+        d.trackT = 0;
+        this.dropTrack(d.x, d.z, d.yaw);
+      }
       const mesh = this.deerMeshes.get(d.id);
       if (mesh) {
         mesh.position.set(d.x, 0, d.z);
         mesh.rotation.y = d.yaw;
+      }
+    }
+    this.updateTracks(dt);
+  }
+
+  private dropTrack(x: number, z: number, yaw: number): void {
+    if (this.tracks.length > 70) {
+      const old = this.trackMeshes.shift();
+      if (old) this.scene.remove(old);
+      this.tracks.shift();
+    }
+    const mesh = makeHoofprint();
+    mesh.position.set(x, 0.04, z);
+    mesh.rotation.y = yaw;
+    this.scene.add(mesh);
+    this.tracks.push({ x, z, yaw, life: 16, maxLife: 16 });
+    this.trackMeshes.push(mesh);
+  }
+
+  private updateTracks(dt: number): void {
+    for (let i = this.tracks.length - 1; i >= 0; i--) {
+      const t = this.tracks[i]!;
+      t.life -= dt;
+      const mesh = this.trackMeshes[i];
+      if (mesh) {
+        const mat = mesh.material as THREE.MeshStandardMaterial;
+        mat.transparent = true;
+        mat.opacity = Math.max(0, (t.life / t.maxLife) * 0.5);
+      }
+      if (t.life <= 0) {
+        if (mesh) this.scene.remove(mesh);
+        this.tracks.splice(i, 1);
+        this.trackMeshes.splice(i, 1);
       }
     }
   }
@@ -1927,13 +2521,13 @@ export class Game {
           t.armed = false;
           t.snapT = 0.4;
           w.stunned = 2.4;
-          w.hp -= 2.5;
+          w.hp -= t.heavy ? 4.2 : 2.5;
           this.audio.trap();
           this.shake = 0.18;
           const tm = this.trapMeshes.get(t.id);
           if (tm) {
             this.scene.remove(tm);
-            const snapped = makeTrap(false);
+            const snapped = makeTrap(false, !!t.heavy);
             snapped.position.set(t.x, 0, t.z);
             this.scene.add(snapped);
             this.trapMeshes.set(t.id, snapped);
@@ -1948,23 +2542,42 @@ export class Game {
       if (!w.alive) continue;
 
       const lit = this.inWarmLight(w.x, w.z);
-      const hesitate = lit && !fireOut && !blizzard;
+      const blood = this.isBloodMoon();
+      const hesitate = lit && !fireOut && !blizzard && !blood;
       let tx = this.playerX;
       let tz = this.playerZ;
       let wall: WallState | null = null;
       for (const pal of this.walls) {
         if (pal.hp > 0 && dist(w.x, w.z, pal.x, pal.z) < 1.6) wall = pal;
       }
+      const cabinNear =
+        this.cabinLevel > 0 && dist(w.x, w.z, this.cabinX, this.cabinZ) < 5.4 && (this.playerInsideCabin() || blood);
       if (wall) {
         tx = wall.x;
         tz = wall.z;
         if (w.attackCd <= 0) {
-          wall.hp -= blizzard ? 3 : 2;
+          wall.hp -= blizzard || blood ? 3 : 2;
           w.attackCd = 0.8;
           if (wall.hp <= 0) {
             const wm = this.wallMeshes.get(wall.id);
             if (wm) wm.visible = false;
             this.toastMsg("A palisade section is breached!");
+          }
+        }
+      } else if (cabinNear) {
+        tx = this.cabinX;
+        tz = this.cabinZ;
+        if (w.attackCd <= 0) {
+          this.cabinDoorHp -= blood ? 4 : 2;
+          w.attackCd = 0.9;
+          this.shake = 0.12;
+          if (this.cabinDoorHp <= 0) {
+            this.cabinDoorHp = 0;
+            this.toastMsg("The cabin door is splintering!");
+            if (this.playerInsideCabin()) this.health -= 6;
+          } else if (this.growlT <= 0) {
+            this.toastMsg("Wolves claw at the cabin door.");
+            this.growlT = 2.8;
           }
         }
       } else if (hesitate) {
@@ -1995,7 +2608,7 @@ export class Game {
         dist(w.x, w.z, this.playerX, this.playerZ) < 1.35 &&
         w.attackCd <= 0
       ) {
-        const dmg = fireOut ? 14 : blizzard ? 11 : 8;
+        const dmg = (fireOut ? 14 : blizzard ? 11 : 8) * (this.hasAlphaCoat ? 0.55 : 1) * (w.alpha ? 1.25 : 1);
         this.health -= dmg;
         w.attackCd = 1.05;
         this.shake = 0.28;
@@ -2012,9 +2625,10 @@ export class Game {
     if (!this.bear.alive) return;
     this.bear.attackCd = Math.max(0, this.bear.attackCd - dt);
     const d = dist(this.bear.x, this.bear.z, this.playerX, this.playerZ);
-    let tx = 34 + Math.sin(performance.now() * 0.0004) * 3;
-    let tz = 33 + Math.cos(performance.now() * 0.0004) * 3;
-    if (d < 12) {
+    const hunt = this.nightEvent() === "grizzly" && (this.phaseInfo().phase === "night" || this.phaseInfo().phase === "dusk");
+    let tx = (hunt ? 18 : BEAR_DEN.x) + Math.sin(performance.now() * 0.0004) * (hunt ? 8 : 3);
+    let tz = (hunt ? 16 : BEAR_DEN.z) + Math.cos(performance.now() * 0.0004) * (hunt ? 8 : 3);
+    if (d < (hunt ? 16 : 12)) {
       tx = this.playerX;
       tz = this.playerZ;
     }
@@ -2083,10 +2697,14 @@ export class Game {
       }
       if (dist(this.playerX, this.playerZ, p.x, p.z) < 2.1) {
         if (p.kind === "wood") this.wood += p.amount;
+        if (p.kind === "hardwood") this.hardwood += p.amount;
         if (p.kind === "pelt") this.pelts += p.amount;
+        if (p.kind === "trophy") this.hasTrophyPelt = true;
         if (p.kind === "meat") this.rawMeat += p.amount;
+        if (p.kind === "jerky") this.jerky += p.amount;
         if (p.kind === "iron") this.iron += p.amount;
         if (p.kind === "stone") this.stone += p.amount;
+        if (p.kind === "flint") this.flint += p.amount;
         p.amount = 0;
         const mesh = this.pickupMeshes.get(p.id);
         if (mesh) this.scene.remove(mesh);
@@ -2107,7 +2725,9 @@ export class Game {
     let drain = night ? 3.4 : 1.3;
     if (blizzard) drain *= 1.7;
     if (this.fuel <= 1 && night) drain *= 1.8;
-    if (this.hasCloak) drain *= 0.5;
+    if (this.hasAlphaCoat) drain *= 0.32;
+    else if (this.hasCloak) drain *= 0.5;
+    if (this.cabinLevel > 1 && this.playerInsideCabin()) drain *= 0.7;
     if (this.onFloor()) drain *= 0.82;
     if (warm) this.warmth = clamp(this.warmth + (this.onFloor() ? 12 : 10) * dt, 0, 100);
     else this.warmth = clamp(this.warmth - drain * dt, 0, 100);
@@ -2115,7 +2735,8 @@ export class Game {
     this.hunger = clamp(this.hunger - dt * 0.55, 0, 100);
     if (this.warmth <= 0) this.health -= dt * (blizzard ? 6 : 3.5);
     if (this.hunger <= 0) this.health -= dt * 1.6;
-    if (warm && this.hunger > 40) this.health = clamp(this.health + dt * 1.2, 0, 100);
+    const heal = this.cabinLevel > 1 && this.playerInsideCabin() ? 2.1 : 1.2;
+    if (warm && this.hunger > 40) this.health = clamp(this.health + dt * heal, 0, 100);
 
     const fireDist = dist(this.playerX, this.playerZ, 0, 0);
     this.audio.setFire(clamp((this.fuel / 100) * (1.2 - fireDist / 28), 0, 1));
@@ -2168,7 +2789,15 @@ export class Game {
     if (blizzard) {
       sky = 0x0c141c;
       sunI *= 0.4;
-      fogD = 0.055;
+      fogD = 0.078;
+    }
+    if (this.isBloodMoon()) {
+      sky = 0x2a1014;
+      sunCol = 0xff6a58;
+      sunI = Math.max(sunI, 0.22);
+      hemiSky = 0x6a2830;
+      hemiGround = 0x1a0c10;
+      fogD = Math.max(fogD, 0.028);
     }
     const bg = this.scene.background as THREE.Color;
     bg.lerp(new THREE.Color(sky), 1 - Math.exp(-2 * dt));
@@ -2187,7 +2816,7 @@ export class Game {
     const strength = this.fuel / 100;
     const nightBoost = phase === "night" || phase === "dusk" ? 2.7 : 1.35;
     this.fire.light.intensity = strength * 42 * flicker * (0.95 + this.fireTier * 0.32) * nightBoost;
-    this.fire.light.distance = 14 + this.fireRadius() * 1.4;
+    this.fire.light.distance = (blizzard ? 10 : 14) + this.fireRadius() * (blizzard ? 0.9 : 1.4);
     this.fire.light.color.setHex(phase === "night" || phase === "dusk" ? 0xff7a28 : 0xff8a32);
     const glowMat = this.fire.glow.material as THREE.MeshBasicMaterial;
     const nightGlow = phase === "night" || phase === "dusk" ? 1.35 : 1;
@@ -2209,19 +2838,19 @@ export class Game {
   private updateParticles(dt: number, title: boolean): void {
     const blizzard = this.isBlizzard() && !title;
     const pos = this.snow.geometry.attributes.position as THREE.BufferAttribute;
-    const wind = blizzard ? 8 : 1.4;
+    const wind = blizzard ? 11 : 1.4;
     for (let i = 0; i < pos.count; i++) {
       let x = pos.getX(i) + wind * dt;
-      let y = pos.getY(i) - (blizzard ? 7 : 2.2) * dt;
-      let z = pos.getZ(i) + (blizzard ? 3 : 0.4) * dt;
+      let y = pos.getY(i) - (blizzard ? 8.5 : 2.2) * dt;
+      let z = pos.getZ(i) + (blizzard ? 5.2 : 0.4) * dt;
       if (y < 0) y = 18 + Math.random() * 4;
       if (x > 35) x = -35;
       if (z > 35) z = -35;
       pos.setXYZ(i, x, y, z);
     }
     pos.needsUpdate = true;
-    (this.snow.material as THREE.PointsMaterial).opacity = blizzard ? 0.95 : 0.62;
-    (this.snow.material as THREE.PointsMaterial).size = blizzard ? 0.2 : 0.11;
+    (this.snow.material as THREE.PointsMaterial).opacity = blizzard ? 0.98 : 0.62;
+    (this.snow.material as THREE.PointsMaterial).size = blizzard ? 0.24 : 0.11;
 
     const sp = this.sparks.geometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < sp.count; i++) {
@@ -2362,11 +2991,31 @@ export class Game {
   }
 
   private promptText(): string {
-    if (this.craftOpen || this.buildOpen) return "";
+    if (this.craftOpen || this.buildOpen || this.chestOpen) return "";
     if (this.placeMode) return "Rotate, then tap snow or Place";
-    if (this.playerInsideCabin()) return "Rest — tap Rest or press E / F";
+    if (this.nearProp("chest", 2.4)) return "Chest — tap Stoke or press E / F";
+    if (dist(this.playerX, this.playerZ, FISH_HOLE.x, FISH_HOLE.z) < 2.8) return "Ice hole — tap Stoke or press E / F to fish";
+    if (this.nearProp("dryrack", 2.4)) return "Drying rack — cook jerky";
+    if (this.playerInsideCabin()) return this.rawMeat > 0 ? "Hearth — roast meat or Rest" : "Rest — tap Rest or press E / F";
+    if (this.nearFireOrHearth() && this.rawMeat > 0) return "Cook — tap Stoke or press E / F";
     if (dist(this.playerX, this.playerZ, 31.2, 30.4) < 3.2 && this.bear.alive) return "Grizzly guards the sled";
     return "";
+  }
+
+  private compassPips(): CompassPip[] {
+    const marks: { id: string; label: string; x: number; z: number }[] = [
+      { id: "camp", label: "Camp", x: 0, z: 0 },
+      { id: "lake", label: "Lake", x: LAKE.x, z: LAKE.z },
+      { id: "ridge", label: "Ridge", x: IRON_RIDGE.x, z: IRON_RIDGE.z },
+      { id: "timber", label: "Timber", x: DEEP_TIMBER.x, z: DEEP_TIMBER.z },
+      { id: "den", label: "Den", x: BEAR_DEN.x, z: BEAR_DEN.z },
+    ];
+    return marks.map((m) => ({
+      id: m.id,
+      label: m.label,
+      bearing: Math.atan2(m.x - this.playerX, -(m.z - this.playerZ)),
+      dist: dist(this.playerX, this.playerZ, m.x, m.z),
+    }));
   }
 
   private renderHud(): void {
@@ -2377,6 +3026,8 @@ export class Game {
       day: this.day,
       phase,
       blizzard: this.isBlizzard(),
+      nightEvent: this.nightEvent(),
+      duskBanner: this.screen === "play" ? this.duskBannerText() : "",
       nightsUntilStorm: this.day % 3 === 0 ? 0 : nightsUntilStorm,
       phaseRemain: remain,
       warmth: this.warmth,
@@ -2390,24 +3041,32 @@ export class Game {
       pelts: this.pelts,
       rawMeat: this.rawMeat,
       cookedMeat: this.cookedMeat,
+      jerky: this.jerky,
       iron: this.iron,
       stone: this.stone,
+      flint: this.flint,
+      hardwood: this.hardwood,
       tool: this.tool,
       chopReady: !!this.nearestTree() || !!this.nearestRock(),
       placeMode: this.placeMode,
       craftOpen: this.craftOpen,
       buildOpen: this.buildOpen,
+      chestOpen: this.chestOpen,
       placing: !!this.placeMode,
       hasCloak: this.hasCloak,
       hasRecurve: this.hasRecurve,
       hasReinforcedAxe: this.hasReinforcedAxe,
+      hasIronAxe: this.hasIronAxe,
+      hasIronSpear: this.hasIronSpear,
+      hasReinforcedBow: this.hasReinforcedBow,
+      hasAlphaCoat: this.hasAlphaCoat,
       hasTorch: this.hasTorch,
       torchLit: this.torchLit,
       cabinLevel: this.cabinLevel,
       fireOut: this.fuel <= 1,
       muted: this.muted,
       prompt: this.screen === "play" ? this.promptText() : "",
-      toast: this.toastT > 0 && !this.craftOpen && !this.buildOpen ? this.toast : "",
+      toast: this.toastT > 0 && !this.craftOpen && !this.buildOpen && !this.chestOpen ? this.toast : "",
       hasSave: hasSave(),
       daysSurvived: this.day,
       wolvesKilled: this.wolvesKilled,
@@ -2417,7 +3076,12 @@ export class Game {
       usingTouch: this.input.state.usingTouch,
       touchUi: wantsTouchUi(this.input.state.usingTouch),
       fifthLabel: this.playerInsideCabin() || !(phase === "day" || phase === "dawn") ? "Rest" : "Swap",
-      attackLabel: this.tool === "bow" ? "Bow" : "Attack",
+      attackLabel: this.tool === "bow" ? "Bow" : this.tool === "spear" ? "Spear" : "Attack",
+      stalking: this.stalking,
+      bowCharge: this.bowDrawing ? this.bowCharge : 0,
+      compass: this.compassPips(),
+      heading: this.playerYaw,
+      chest: this.activeChest?.chest ?? null,
     };
     this.hud.render(snap);
   }
