@@ -1,4 +1,5 @@
 import type { HudSnapshot } from "./types";
+import type { HudTap } from "./input";
 
 const ICONS = {
   craft: `<svg viewBox="0 0 24 24"><path d="M3.2 15.2h11.2l1.8 3.2H4.6z"/><path d="M6.2 15.2v-2.4h5.2v2.4"/><path d="M14.2 4.2l5.4 5.4-2.1 2.1-5.4-5.4z"/><path d="M13.2 8.4L7.4 14.2l-1.6.4.4-1.6 5.8-5.8z"/></svg>`,
@@ -8,6 +9,8 @@ const ICONS = {
   rest: `<svg viewBox="0 0 24 24"><path d="M3.4 12.2h17.2v5.4H3.4z"/><path d="M5.4 12.2V9.2h5.2v3"/><path d="M3.4 17.6v2.2M20.6 17.6v2.2"/></svg>`,
   bow: `<svg viewBox="0 0 24 24"><path d="M7.2 3.4c7.4 3.6 7.4 13.6 0 17.2"/><path d="M7.2 3.4c-1.4 2.8-1.4 14.4 0 17.2"/><path d="M7.4 12h11.4"/><path d="M16.4 9.6L20.2 12l-3.8 2.4"/></svg>`,
   chop: `<svg viewBox="0 0 24 24"><path d="M5.2 20.2l8.4-8.4 2 2-8.4 8.4z"/><path d="M12.4 3.6l7.8 7.8-3.4 3.4-7.8-7.8z"/><path d="M16.2 3.2l4.6 4.6-2.2 2.2-4.6-4.6z"/></svg>`,
+  axe: `<svg viewBox="0 0 24 24"><path d="M5 20l8-8"/><path d="M12 4l8 8-3 3-8-8z"/><path d="M16 3.5l4.5 4.5-2 2L14 5.5z"/></svg>`,
+  swap: `<svg viewBox="0 0 24 24"><path d="M7 7h11l-2.4-2.4"/><path d="M18 7l-2.4 2.4"/><path d="M17 17H6l2.4 2.4"/><path d="M6 17l2.4-2.4"/></svg>`,
   axes: `<svg viewBox="0 0 24 24"><path d="M4 20l7-7"/><path d="M10 5l7 7-2.4 2.4L7.6 7.4z"/><path d="M20 20l-7-7"/><path d="M14 5l-7 7 2.4 2.4L16.4 7.4z"/></svg>`,
   sun: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg>`,
   moon: `<svg viewBox="0 0 24 24"><path d="M15 4.2A8 8 0 1 0 19.8 15 6.4 6.4 0 0 1 15 4.2z"/></svg>`,
@@ -30,10 +33,13 @@ export class Hud {
   onBack: () => void = () => {};
   onRestart: () => void = () => {};
   onMute: () => void = () => {};
-  onAction: (name: "craft" | "build" | "campfire" | "traps" | "fifth" | "chop") => void = () => {};
+  onTap: (name: HudTap) => void = () => {};
   onChopHold: (held: boolean) => void = () => {};
+  onAttackHold: (held: boolean) => void = () => {};
   onCraft: (id: string) => void = () => {};
   onBuild: (id: string) => void = () => {};
+  onPortraitDismiss: () => void = () => {};
+  onFullscreen: () => void = () => {};
   stick!: HTMLElement;
   knob!: HTMLElement;
 
@@ -43,6 +49,10 @@ export class Hud {
     this.stick = this.root.querySelector("#stick") as HTMLElement;
     this.knob = this.root.querySelector("#knob") as HTMLElement;
     this.bind();
+  }
+
+  setRotateOverlay(show: boolean): void {
+    (this.root.querySelector("#ov-rotate") as HTMLElement).classList.toggle("show", show);
   }
 
   render(s: HudSnapshot): void {
@@ -84,13 +94,16 @@ export class Hud {
     alert.textContent = s.fireOut ? "FIRE OUT" : "";
     alert.classList.toggle("show", s.fireOut);
 
-    const fifth = this.root.querySelector("#btnFifth") as HTMLElement;
-    fifth.querySelector(".name")!.textContent = s.fifthLabel;
-    fifth.querySelector(".circle")!.innerHTML = s.fifthLabel === "Bow" ? ICONS.bow : ICONS.rest;
+    const swap = this.root.querySelector("#btnSwap") as HTMLElement;
+    swap.querySelector(".name")!.textContent = s.fifthLabel;
+    swap.querySelector(".circle")!.innerHTML = s.fifthLabel === "Rest" ? ICONS.rest : ICONS.swap;
+    const attack = this.root.querySelector("#btnAttack") as HTMLElement;
+    attack.querySelector(".name")!.textContent = s.attackLabel;
+    attack.querySelector(".circle")!.innerHTML = s.tool === "bow" ? ICONS.bow : ICONS.axe;
     (this.root.querySelector("#btnCamp") as HTMLElement).classList.toggle("hot", true);
     (this.root.querySelector("#btnChop") as HTMLElement).classList.toggle("hot", s.chopReady);
     (this.root.querySelector("#btnBuild") as HTMLElement).classList.toggle("hot", s.buildOpen || !!s.placeMode);
-    (this.root.querySelector("#btnTraps") as HTMLElement).classList.toggle("hot", s.placeMode === "trap");
+    (this.root.querySelector("#btnAttack") as HTMLElement).classList.toggle("hot", s.tool === "bow");
 
     const craft = this.root.querySelector("#craft") as HTMLElement;
     craft.classList.toggle("open", s.craftOpen && s.screen === "play");
@@ -106,7 +119,9 @@ export class Hud {
     toast.classList.toggle("show", !!s.toast);
 
     (this.root.querySelector("#mute") as HTMLElement).textContent = s.muted ? "🔇" : "🔊";
-    this.stick.classList.toggle("show", s.usingTouch || window.matchMedia("(pointer: coarse)").matches);
+    const touchUi = s.usingTouch || s.touchUi;
+    this.root.classList.toggle("touch-ui", touchUi);
+    this.stick.classList.toggle("show", touchUi && s.screen === "play");
 
     const playHud = s.screen === "play";
     (this.root.querySelector("#playHud") as HTMLElement).style.display = playHud ? "block" : "none";
@@ -127,32 +142,71 @@ export class Hud {
   }
 
   private bind(): void {
-    this.root.querySelector("#btnPlay")!.addEventListener("click", () => this.onPlay());
-    this.root.querySelector("#btnContinue")!.addEventListener("click", () => this.onContinue());
-    this.root.querySelector("#btnControls")!.addEventListener("click", () => this.onControls());
-    this.root.querySelector("#btnBack")!.addEventListener("click", () => this.onBack());
-    this.root.querySelector("#btnResume")!.addEventListener("click", () => this.onBack());
-    this.root.querySelector("#btnRestart")!.addEventListener("click", () => this.onRestart());
-    this.root.querySelector("#btnOverRestart")!.addEventListener("click", () => this.onRestart());
-    this.root.querySelector("#mute")!.addEventListener("click", () => this.onMute());
-    this.root.querySelector("#btnCraft")!.addEventListener("click", () => this.onAction("craft"));
-    this.root.querySelector("#btnBuild")!.addEventListener("click", () => this.onAction("build"));
-    this.root.querySelector("#btnCamp")!.addEventListener("click", () => this.onAction("campfire"));
-    this.root.querySelector("#btnTraps")!.addEventListener("click", () => this.onAction("traps"));
-    this.root.querySelector("#btnFifth")!.addEventListener("click", () => this.onAction("fifth"));
-    const chopBtn = this.root.querySelector("#btnChop") as HTMLElement;
-    chopBtn.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      this.onAction("chop");
+    this.bindTap("#btnPlay", () => this.onPlay());
+    this.bindTap("#btnContinue", () => this.onContinue());
+    this.bindTap("#btnControls", () => this.onControls());
+    this.bindTap("#btnBack", () => this.onBack());
+    this.bindTap("#btnResume", () => this.onBack());
+    this.bindTap("#btnRestart", () => this.onRestart());
+    this.bindTap("#btnOverRestart", () => this.onRestart());
+    this.bindTap("#mute", () => this.onMute());
+    this.bindTap("#btnCraft", () => this.onTap("craft"));
+    this.bindTap("#btnBuild", () => this.onTap("build"));
+    this.bindTap("#btnCamp", () => this.onTap("campfire"));
+    this.bindTap("#btnSwap", () => this.onTap("fifth"));
+    this.bindTap("#btnPortrait", () => this.onPortraitDismiss());
+    this.bindTap("#btnFullscreen", () => this.onFullscreen());
+    this.bindHold("#btnChop", () => {
+      this.onTap("chop");
       this.onChopHold(true);
-    });
-    window.addEventListener("pointerup", () => this.onChopHold(false));
-    this.root.querySelector("#radial")!.addEventListener("click", () => this.onAction("craft"));
+    }, () => this.onChopHold(false));
+    this.bindHold("#btnAttack", () => {
+      this.onTap("attack");
+      this.onAttackHold(true);
+    }, () => this.onAttackHold(false));
     this.root.querySelectorAll<HTMLButtonElement>("[data-craft]").forEach((btn) => {
       btn.addEventListener("click", () => this.onCraft(btn.dataset.craft!));
     });
     this.root.querySelectorAll<HTMLButtonElement>("[data-build]").forEach((btn) => {
       btn.addEventListener("click", () => this.onBuild(btn.dataset.build!));
+    });
+  }
+
+  private bindTap(sel: string, fn: () => void): void {
+    const el = this.root.querySelector(sel) as HTMLElement;
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      fn();
+    });
+  }
+
+  private bindHold(sel: string, down: () => void, up: () => void): void {
+    const el = this.root.querySelector(sel) as HTMLElement;
+    let pid: number | null = null;
+    const release = (e: PointerEvent) => {
+      if (pid !== e.pointerId) return;
+      pid = null;
+      up();
+    };
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      pid = e.pointerId;
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        /* ignore */
+      }
+      down();
+    });
+    el.addEventListener("pointerup", release);
+    el.addEventListener("pointercancel", release);
+    el.addEventListener("lostpointercapture", release);
+    window.addEventListener("blur", () => {
+      if (pid === null) return;
+      pid = null;
+      up();
     });
   }
 
@@ -176,16 +230,19 @@ export class Hud {
             <button class="mute-btn" id="mute">🔊</button>
           </div>
         </div>
-        <div class="bottom-bar">
-          <button class="act" id="btnCraft"><div class="circle">${ICONS.craft}</div><div class="name">Craft</div><div class="bind">L1 / 1</div></button>
-          <button class="act" id="btnBuild"><div class="circle">${ICONS.build}</div><div class="name">Build</div><div class="bind">R1 / 2</div></button>
-          <button class="act" id="btnChop"><div class="circle">${ICONS.chop}</div><div class="name">Chop</div><div class="bind">Q / 6</div></button>
-          <button class="act hot" id="btnCamp"><div class="circle">${ICONS.fire}</div><div class="name">Campfire</div><div class="bind">X / E</div></button>
-          <button class="act" id="btnTraps"><div class="circle">${ICONS.traps}</div><div class="name">Traps</div><div class="bind">□ / 4</div></button>
-          <button class="act" id="btnFifth"><div class="circle">${ICONS.rest}</div><div class="name">Rest</div><div class="bind">○ / 5</div></button>
+        <div class="action-cluster" id="actions">
+          <div class="action-secondary">
+            <button class="act compact" id="btnCraft"><div class="circle">${ICONS.craft}</div><div class="name">Craft</div><div class="bind">1 / Y</div></button>
+            <button class="act compact" id="btnBuild"><div class="circle">${ICONS.build}</div><div class="name">Build</div><div class="bind">2 / RB</div></button>
+            <button class="act compact" id="btnSwap"><div class="circle">${ICONS.swap}</div><div class="name">Swap</div><div class="bind">5 / ○</div></button>
+            <button class="act compact hot" id="btnCamp"><div class="circle">${ICONS.fire}</div><div class="name">Stoke</div><div class="bind">E / A</div></button>
+          </div>
+          <div class="action-primary">
+            <button class="act primary" id="btnChop"><div class="circle">${ICONS.chop}</div><div class="name">Chop</div><div class="bind">Q / LT</div></button>
+            <button class="act primary" id="btnAttack"><div class="circle">${ICONS.axe}</div><div class="name">Attack</div><div class="bind">Space</div></button>
+          </div>
         </div>
-        <button class="radial-btn" id="radial" hidden>RADIAL MENU</button>
-        <div class="stick" id="stick"><div class="knob" id="knob"></div></div>
+        <div class="stick idle" id="stick"><div class="knob" id="knob"></div></div>
         <div class="craft-panel" id="craft">
           <button class="craft-item" data-craft="cloak"><div class="ico">🧥</div><div><div class="nm">Fur Cloak</div><div class="cost">3 Pelts · halves cold drain</div></div></button>
           <button class="craft-item" data-craft="bow"><div class="ico">🏹</div><div><div class="nm">Recurve Bow</div><div class="cost">3 Wood + 2 Pelts</div></div></button>
@@ -218,6 +275,7 @@ export class Hud {
             <button class="primary" id="btnPlay">Play</button>
             <button id="btnContinue">Continue</button>
             <button id="btnControls">Controls</button>
+            <button id="btnFullscreen">Landscape fullscreen</button>
           </div>
         </div>
       </div>
@@ -225,8 +283,8 @@ export class Hud {
         <div class="card">
           <h1 style="font-size:28px;letter-spacing:.08em">CONTROLS</h1>
           <div class="controls-list">
-            <p><b>Phone</b> — left stick to move, Chop to fell nearby pines, Build to raise the camp from wood, Campfire to stoke.</p>
-            <p><b>PC</b> — WASD move, mouse aim, Q or 6 to chop, click or Space to shoot / strike, E or F to stoke, cook, loot, and repair. 1 Craft, 2 Build, 4 Traps, 5 Rest/Bow.</p>
+            <p><b>Phone</b> — rotate to landscape. Left thumb steers with a floating stick. Right thumb holds Chop or Attack, and taps Swap, Stoke, Build, and Craft. Traps live in the Build menu.</p>
+            <p><b>PC</b> — WASD move, mouse aim, Q or 6 to chop, click or Space to shoot / strike, E or F to stoke, cook, loot, and repair. 1 Craft, 2 Build, 4 Traps, 5 Swap/Rest.</p>
             <p><b>Steam Deck</b> — left stick move, right stick aim, A/X interact, RT/B attack, LT chop nearby pines, LB/RB cycle tools, Y crafting.</p>
           </div>
           <div class="row"><button class="primary" id="btnBack">Back</button></div>
@@ -248,6 +306,20 @@ export class Hud {
           <h1 style="font-size:32px">GAME OVER</h1>
           <p id="overStats"></p>
           <div class="row"><button class="primary" id="btnOverRestart">Restart</button></div>
+        </div>
+      </div>
+      <div class="overlay rotate-overlay" id="ov-rotate">
+        <div class="rotate-card">
+          <div class="rotate-icon" aria-hidden="true">
+            <svg viewBox="0 0 64 64">
+              <rect x="22" y="8" width="20" height="36" rx="4"></rect>
+              <path d="M18 50c8 8 20 8 28 0"></path>
+              <path d="M42 46l6 4-2 7"></path>
+            </svg>
+          </div>
+          <h2>Rotate your phone to landscape</h2>
+          <p>Last Campfire plays best with the long edge of the screen in your hands.</p>
+          <button class="portrait-dismiss" id="btnPortrait">Play in portrait anyway</button>
         </div>
       </div>
     `;
