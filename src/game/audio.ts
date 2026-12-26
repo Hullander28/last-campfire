@@ -111,6 +111,26 @@ export class AudioBus {
     this.blip(880, 0.06, 0.06, "sine");
   }
 
+  sizzle(): void {
+    this.noiseBurst(0.22, 0.18, 2400);
+    this.blip(310, 0.12, 0.06, "triangle");
+  }
+
+  howl(): void {
+    this.blip(220, 0.42, 0.12, "sawtooth");
+    this.blip(164, 0.5, 0.1, "triangle");
+  }
+
+  splash(): void {
+    this.noiseBurst(0.16, 0.16, 700);
+    this.blip(240, 0.08, 0.07, "sine");
+  }
+
+  forge(): void {
+    this.noiseBurst(0.1, 0.2, 1400);
+    this.blip(180, 0.08, 0.1, "square");
+  }
+
   debugState(): { started: boolean; muted: boolean; silenced: boolean; ctx: string; master: number; music: number } {
     return {
       started: this.started,
