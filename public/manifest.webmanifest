@@ -1,0 +1,19 @@
+{
+  "name": "Last Campfire",
+  "short_name": "Campfire",
+  "description": "Keep the last campfire burning through freezing wilderness nights.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0c141c",
+  "theme_color": "#0c141c",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -3,6 +3,7 @@ import { AudioBus } from "./audio";
 import { Hud } from "./hud";
 import { Input } from "./input";
 import { approachAngle, clamp, damp, dist, RNG } from "./math";
+import { isLandscapePhone, isPortraitPhone, lockLandscapePlay, viewportSize, wantsTouchUi } from "./mobile";
 import {
   makeArrow,
   makeBear,
@@ -83,7 +84,9 @@ export class Game {
   private buildOpen = false;
   private stone = 0;
   private chopHold = 0;
-  private chopHeld = false;
+  private velX = 0;
+  private velZ = 0;
+  private portraitDismissed = false;
   private snow: THREE.Points;
   private sparks: THREE.Points;
   private raycaster = new THREE.Raycaster();
@@ -231,14 +234,22 @@ export class Game {
       this.audio.setMuted(this.muted);
       this.audio.click();
     };
-    this.hud.onAction = (name) => this.onHudAction(name);
-    this.hud.onChopHold = (held) => {
-      this.chopHeld = held;
-    };
+    this.hud.onTap = (name) => this.input.tapAction(name);
+    this.hud.onChopHold = (held) => this.input.setChopHeld(held);
+    this.hud.onAttackHold = (held) => this.input.setAttackHeld(held);
     this.hud.onCraft = (id) => this.craft(id);
     this.hud.onBuild = (id) => this.chooseBuild(id);
+    this.hud.onPortraitDismiss = () => {
+      this.portraitDismissed = true;
+      this.syncRotateOverlay();
+    };
+    this.hud.onFullscreen = () => {
+      void lockLandscapePlay();
+    };
 
     window.addEventListener("resize", this.onResize);
+    window.addEventListener("orientationchange", this.onResize);
+    window.visualViewport?.addEventListener("resize", this.onResize);
     this.onResize();
     this.renderer.setAnimationLoop(() => this.frame());
   }
@@ -474,6 +485,7 @@ export class Game {
 
   private startNew(): void {
     void this.audio.unlock();
+    void lockLandscapePlay();
     this.audio.click();
     clearSave();
     this.resetState();
@@ -486,6 +498,7 @@ export class Game {
     const data = loadSave();
     if (!data) return;
     void this.audio.unlock();
+    void lockLandscapePlay();
     this.audio.click();
     this.applySave(data);
     this.screen = "play";
@@ -1104,12 +1117,12 @@ export class Game {
     const now = performance.now();
     const dt = Math.min(0.05, (now - this.lastT) / 1000);
     this.lastT = now;
+    this.input.setGameplayActive(this.screen === "play");
+    this.input.setPlaceMode(!!this.placeMode);
     this.input.beginFrame();
     this.input.poll();
     if (this.input.state.pausePressed && this.screen === "play") this.screen = "pause";
-    if (this.input.state.usingTouch) {
-      /* keep */
-    }
+    this.syncRotateOverlay();
 
     if (this.screen === "play") this.updatePlay(dt);
     else this.updateAmbient(dt);
@@ -1234,7 +1247,7 @@ export class Game {
     if (s.buildPressed) this.onHudAction("build");
     if (s.trapsPressed) this.onHudAction("traps");
     if (s.fifthPressed) this.fifthAction();
-    if (s.chopPressed || s.chop || this.chopHeld) {
+    if (s.chopPressed || s.chop || s.chopHeld) {
       this.chopHold += dt;
       if (s.chopPressed || this.chopHold > 0.38) {
         this.chopNearest();
@@ -1253,8 +1266,10 @@ export class Game {
 
     if (this.placeMode && (s.pointerPressed || s.interactPressed)) {
       this.tryPlace(this.aimPoint.x, this.aimPoint.z);
-    } else if (!this.placeMode && (s.attackPressed || s.pointerPressed || (s.attack && this.attackCd <= 0))) {
-      this.attack();
+    } else if (!this.placeMode) {
+      const mouseAttack = !s.touchPointer && (s.pointerPressed || (s.pointerDown && this.attackCd <= 0));
+      const heldAttack = (s.attackHeld || s.attack) && this.attackCd <= 0;
+      if (s.attackPressed || heldAttack || mouseAttack) this.attack();
     }
     void dt;
   }
@@ -1262,8 +1277,9 @@ export class Game {
   private updateAim(): void {
     const s = this.input.state;
     if (s.hasAim && s.usingGamepad) {
-      this.playerYaw = Math.atan2(s.aimX, s.aimZ);
-      this.aimPoint.set(this.playerX + s.aimX * 8, 0, this.playerZ + s.aimZ * 8);
+      const aim = this.screenToWorld(s.aimX, s.aimZ);
+      this.playerYaw = Math.atan2(aim.x, aim.z);
+      this.aimPoint.set(this.playerX + aim.x * 8, 0, this.playerZ + aim.z * 8);
       return;
     }
     const ndc = new THREE.Vector2(
@@ -1274,7 +1290,7 @@ export class Game {
     const hit = new THREE.Vector3();
     if (this.raycaster.ray.intersectPlane(this.groundPlane, hit)) {
       this.aimPoint.copy(hit);
-      if (!s.usingTouch || s.pointerDown) {
+      if (!s.touchPointer) {
         this.playerYaw = Math.atan2(hit.x - this.playerX, hit.z - this.playerZ);
       }
     }
@@ -1381,17 +1397,31 @@ export class Game {
     }
   }
 
+  private screenToWorld(sx: number, sy: number): { x: number; z: number } {
+    const k = Math.SQRT1_2;
+    return { x: (sx + sy) * k, z: (-sx + sy) * k };
+  }
+
   private updatePlayer(dt: number): void {
     const s = this.input.state;
     const speed = this.onFloor() ? 7.3 : 6.4;
-    let nx = this.playerX + s.moveX * speed * dt;
-    let nz = this.playerZ + s.moveZ * speed * dt;
+    const world = this.screenToWorld(s.moveX, s.moveZ);
+    const targetX = world.x * speed;
+    const targetZ = world.z * speed;
+    this.velX = damp(this.velX, targetX, 32, dt);
+    this.velZ = damp(this.velZ, targetZ, 32, dt);
+    if (Math.hypot(s.moveX, s.moveZ) < 0.04) {
+      this.velX = 0;
+      this.velZ = 0;
+    }
+    let nx = this.playerX + this.velX * dt;
+    let nz = this.playerZ + this.velZ * dt;
     nx = clamp(nx, -MAP, MAP);
     nz = clamp(nz, -MAP, MAP);
     if (!this.blocked(nx, this.playerZ)) this.playerX = nx;
     if (!this.blocked(this.playerX, nz)) this.playerZ = nz;
-    if (Math.hypot(s.moveX, s.moveZ) > 0.1 && !s.hasAim && !s.pointerDown) {
-      this.playerYaw = approachAngle(this.playerYaw, Math.atan2(s.moveX, s.moveZ), 10 * dt);
+    if (Math.hypot(world.x, world.z) > 0.1 && !s.hasAim && !s.pointerDown) {
+      this.playerYaw = approachAngle(this.playerYaw, Math.atan2(world.x, world.z), 14 * dt);
     }
     this.attackCd = Math.max(0, this.attackCd - dt);
     this.swingT = Math.max(0, this.swingT - dt);
@@ -1788,14 +1818,14 @@ export class Game {
   private updateCamera(dt: number): void {
     const aspect = this.camera.aspect;
     const portrait = aspect < 0.85;
-    const landscapePhone = !portrait && window.innerHeight <= 430;
-    const fov = portrait ? 52 : landscapePhone ? 42 : 40;
+    const landscapePhone = !portrait && isLandscapePhone();
+    const fov = portrait ? 50 : landscapePhone ? 46 : 40;
     if (Math.abs(this.camera.fov - fov) > 0.05) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
     }
-    const distCam = portrait ? 25.6 : landscapePhone ? 23.2 : 22.4;
-    const height = portrait ? 18.6 : landscapePhone ? 16.8 : 16.3;
+    const distCam = portrait ? 24.8 : landscapePhone ? 27.6 : 22.4;
+    const height = portrait ? 18.2 : landscapePhone ? 18.4 : 16.3;
     this.camTarget.set(this.playerX, 0, this.playerZ);
     const desired = new THREE.Vector3(this.playerX + distCam * 0.7, height, this.playerZ + distCam * 0.7);
     this.camera.position.lerp(desired, 1 - Math.exp(-4 * dt));
@@ -1932,16 +1962,26 @@ export class Game {
       treesChopped: this.treesChopped,
       usingGamepad: this.input.state.usingGamepad,
       usingTouch: this.input.state.usingTouch,
-      fifthLabel: phase === "day" || phase === "dawn" ? "Bow" : "Rest",
+      touchUi: wantsTouchUi(this.input.state.usingTouch),
+      fifthLabel: phase === "day" || phase === "dawn" ? "Swap" : "Rest",
+      attackLabel: this.tool === "bow" ? "Bow" : "Attack",
     };
     this.hud.render(snap);
   }
 
+  private syncRotateOverlay(): void {
+    const show = isPortraitPhone() && !this.portraitDismissed;
+    this.hud.setRotateOverlay(show);
+  }
+
   private onResize = (): void => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.camera.aspect = w / h;
+    const { w, h } = viewportSize();
+    this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+    if (!isPortraitPhone()) this.portraitDismissed = false;
+    this.syncRotateOverlay();
   };
 }

@@ -1,3 +1,13 @@
+export type HudTap =
+  | "craft"
+  | "build"
+  | "campfire"
+  | "traps"
+  | "fifth"
+  | "chop"
+  | "attack"
+  | "interact";
+
 export interface InputState {
   moveX: number;
   moveZ: number;
@@ -18,11 +28,14 @@ export interface InputState {
   fifthPressed: boolean;
   chop: boolean;
   chopPressed: boolean;
+  chopHeld: boolean;
+  attackHeld: boolean;
   cycleTool: number;
   pointerX: number;
   pointerY: number;
   pointerDown: boolean;
   pointerPressed: boolean;
+  touchPointer: boolean;
   usingTouch: boolean;
   usingGamepad: boolean;
   pausePressed: boolean;
@@ -48,20 +61,27 @@ const empty = (): InputState => ({
   fifthPressed: false,
   chop: false,
   chopPressed: false,
+  chopHeld: false,
+  attackHeld: false,
   cycleTool: 0,
   pointerX: 0,
   pointerY: 0,
   pointerDown: false,
   pointerPressed: false,
+  touchPointer: false,
   usingTouch: false,
   usingGamepad: false,
   pausePressed: false,
 });
 
+const STICK_RADIUS = 54;
+const STICK_DEADZONE = 0.12;
+
 export class Input {
   state: InputState = empty();
   private keys = new Set<string>();
   private tapped = new Set<string>();
+  private queuedTaps = new Set<HudTap>();
   private prev = empty();
   private joyId: number | null = null;
   private joyOx = 0;
@@ -71,6 +91,11 @@ export class Input {
   private canvas: HTMLCanvasElement;
   private stickEl: HTMLElement | null = null;
   private knobEl: HTMLElement | null = null;
+  private mouseHeld = false;
+  private chopHeld = false;
+  private attackHeld = false;
+  private gameplayActive = false;
+  private placeMode = false;
   mouseWorldAim = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -80,20 +105,45 @@ export class Input {
     canvas.addEventListener("pointerdown", this.onPointerDown);
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
+    window.addEventListener("pointercancel", this.onPointerUp);
+    canvas.addEventListener("lostpointercapture", this.onLostCapture);
+    window.addEventListener("blur", this.onBlur);
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   }
 
   bindStick(stick: HTMLElement, knob: HTMLElement): void {
     this.stickEl = stick;
     this.knobEl = knob;
-    stick.addEventListener("pointerdown", this.onStickDown);
-    window.addEventListener("pointermove", this.onStickMove);
-    window.addEventListener("pointerup", this.onStickUp);
+    stick.addEventListener("lostpointercapture", this.onLostCapture);
+    this.parkStick();
+  }
+
+  setGameplayActive(active: boolean): void {
+    this.gameplayActive = active;
+    if (!active) this.resetStick();
+  }
+
+  setPlaceMode(active: boolean): void {
+    this.placeMode = active;
+  }
+
+  setChopHeld(held: boolean): void {
+    this.chopHeld = held;
+    if (held) this.state.usingTouch = true;
+  }
+
+  setAttackHeld(held: boolean): void {
+    this.attackHeld = held;
+    if (held) this.state.usingTouch = true;
   }
 
   dispose(): void {
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
+    window.removeEventListener("pointermove", this.onPointerMove);
+    window.removeEventListener("pointerup", this.onPointerUp);
+    window.removeEventListener("pointercancel", this.onPointerUp);
+    window.removeEventListener("blur", this.onBlur);
   }
 
   beginFrame(): void {
@@ -131,42 +181,51 @@ export class Input {
     this.state.moveX = mx;
     this.state.moveZ = mz;
 
+    const queued = this.queuedTaps;
     const tapped = this.tapped;
-    const attack = k.has("Space") || this.state.pointerDown;
+    const attack = k.has("Space") || this.mouseHeld || this.attackHeld;
     const interact = k.has("KeyE") || k.has("KeyF");
+    this.state.attackHeld = this.attackHeld;
+    this.state.chopHeld = this.chopHeld;
     this.state.attack = attack;
     this.state.interact = interact;
-    this.state.attackPressed = (attack && !this.prev.attack) || tapped.has("Space");
-    this.state.interactPressed = (interact && !this.prev.interact) || tapped.has("KeyE") || tapped.has("KeyF");
+    this.state.attackPressed =
+      (attack && !this.prev.attack) || tapped.has("Space") || queued.has("attack");
+    this.state.interactPressed =
+      (interact && !this.prev.interact) ||
+      tapped.has("KeyE") ||
+      tapped.has("KeyF") ||
+      queued.has("interact") ||
+      queued.has("campfire");
     this.state.craft = k.has("Digit1") || k.has("KeyC");
     this.state.build = k.has("Digit2") || k.has("KeyB");
     this.state.traps = k.has("Digit4") || k.has("KeyT");
     this.state.fifth = k.has("Digit5") || k.has("KeyR");
-    this.state.chop = k.has("KeyQ") || k.has("Digit6");
-    this.state.craftPressed = (this.state.craft && !this.prev.craft) || tapped.has("Digit1") || tapped.has("KeyC");
-    this.state.buildPressed = (this.state.build && !this.prev.build) || tapped.has("Digit2") || tapped.has("KeyB");
-    this.state.trapsPressed = (this.state.traps && !this.prev.traps) || tapped.has("Digit4") || tapped.has("KeyT");
-    this.state.fifthPressed = (this.state.fifth && !this.prev.fifth) || tapped.has("Digit5") || tapped.has("KeyR");
-    this.state.chopPressed = (this.state.chop && !this.prev.chop) || tapped.has("KeyQ") || tapped.has("Digit6");
+    this.state.chop = k.has("KeyQ") || k.has("Digit6") || this.chopHeld;
+    this.state.craftPressed =
+      (this.state.craft && !this.prev.craft) || tapped.has("Digit1") || tapped.has("KeyC") || queued.has("craft");
+    this.state.buildPressed =
+      (this.state.build && !this.prev.build) || tapped.has("Digit2") || tapped.has("KeyB") || queued.has("build");
+    this.state.trapsPressed =
+      (this.state.traps && !this.prev.traps) || tapped.has("Digit4") || tapped.has("KeyT") || queued.has("traps");
+    this.state.fifthPressed =
+      (this.state.fifth && !this.prev.fifth) || tapped.has("Digit5") || tapped.has("KeyR") || queued.has("fifth");
+    this.state.chopPressed =
+      (this.state.chop && !this.prev.chop) || tapped.has("KeyQ") || tapped.has("Digit6") || queued.has("chop");
     this.tapped.clear();
-    if (k.has("Digit3")) {
-      /* campfire handled as interact near fire via HUD */
-    }
+    this.queuedTaps.clear();
     this.state.pausePressed = (k.has("Escape") || k.has("KeyP")) && !this.prev.pausePressed;
     this.prev.pausePressed = k.has("Escape") || k.has("KeyP");
 
     this.pollGamepad();
   }
 
-  tapAction(name: "craft" | "build" | "campfire" | "traps" | "fifth" | "chop" | "attack" | "interact"): void {
-    if (name === "chop") this.state.chopPressed = true;
-    if (name === "craft") this.state.craftPressed = true;
-    if (name === "build") this.state.buildPressed = true;
-    if (name === "traps") this.state.trapsPressed = true;
-    if (name === "fifth") this.state.fifthPressed = true;
-    if (name === "attack") this.state.attackPressed = true;
-    if (name === "interact" || name === "campfire") this.state.interactPressed = true;
-    this.state.usingTouch = true;
+  tapAction(name: HudTap): void {
+    this.queuedTaps.add(name);
+  }
+
+  private isTouchPointer(e: PointerEvent): boolean {
+    return e.pointerType === "touch" || e.pointerType === "pen";
   }
 
   private pollGamepad(): void {
@@ -227,60 +286,137 @@ export class Input {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (e.pointerType === "touch") this.state.usingTouch = true;
     const rect = this.canvas.getBoundingClientRect();
     this.state.pointerX = e.clientX - rect.left;
     this.state.pointerY = e.clientY - rect.top;
-    this.state.pointerDown = true;
-    this.state.pointerPressed = true;
-    this.mouseWorldAim = e.pointerType !== "touch";
+
+    if (this.isTouchPointer(e)) {
+      this.state.usingTouch = true;
+      this.state.touchPointer = true;
+      this.mouseWorldAim = false;
+      if (!this.gameplayActive) return;
+      const leftHalf = e.clientX < window.innerWidth * 0.5;
+      if (leftHalf && this.joyId === null) {
+        this.startStick(e);
+        return;
+      }
+      if (this.placeMode) {
+        this.state.pointerPressed = true;
+      }
+      return;
+    }
+
+    if (e.pointerType === "mouse") {
+      this.mouseHeld = e.button === 0;
+      this.state.pointerDown = this.mouseHeld;
+      this.state.pointerPressed = this.mouseHeld;
+      this.state.touchPointer = false;
+      this.mouseWorldAim = true;
+    }
   };
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (this.joyId === e.pointerId) {
+      this.updateJoy(e.clientX, e.clientY);
+      return;
+    }
     const rect = this.canvas.getBoundingClientRect();
     this.state.pointerX = e.clientX - rect.left;
     this.state.pointerY = e.clientY - rect.top;
   };
 
-  private onPointerUp = (): void => {
+  private onPointerUp = (e: PointerEvent): void => {
+    if (this.joyId === e.pointerId) {
+      this.resetStick();
+      return;
+    }
+    if (e.pointerType === "mouse" || this.mouseHeld) {
+      this.mouseHeld = false;
+      this.state.pointerDown = false;
+    }
+  };
+
+  private onLostCapture = (e: PointerEvent): void => {
+    if (this.joyId === e.pointerId) this.resetStick();
+  };
+
+  private onBlur = (): void => {
+    this.resetStick();
+    this.mouseHeld = false;
     this.state.pointerDown = false;
+    this.chopHeld = false;
+    this.attackHeld = false;
+    this.keys.clear();
   };
 
-  private onStickDown = (e: PointerEvent): void => {
+  private startStick(e: PointerEvent): void {
     e.preventDefault();
-    e.stopPropagation();
     this.joyId = e.pointerId;
+    this.joyOx = e.clientX;
+    this.joyOy = e.clientY;
     this.state.usingTouch = true;
-    const rect = this.stickEl!.getBoundingClientRect();
-    this.joyOx = rect.left + rect.width / 2;
-    this.joyOy = rect.top + rect.height / 2;
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      /* iOS Safari may reject capture */
+    }
+    this.placeStick(this.joyOx, this.joyOy, true);
     this.updateJoy(e.clientX, e.clientY);
-  };
+  }
 
-  private onStickMove = (e: PointerEvent): void => {
-    if (this.joyId !== e.pointerId) return;
-    this.updateJoy(e.clientX, e.clientY);
-  };
-
-  private onStickUp = (e: PointerEvent): void => {
-    if (this.joyId !== e.pointerId) return;
+  private resetStick(): void {
+    if (this.joyId !== null) {
+      try {
+        if (this.canvas.hasPointerCapture(this.joyId)) this.canvas.releasePointerCapture(this.joyId);
+      } catch {
+        /* ignore */
+      }
+    }
     this.joyId = null;
     this.joyX = 0;
     this.joyY = 0;
-    if (this.knobEl) this.knobEl.style.transform = "translate(-50%, -50%)";
-  };
+    this.parkStick();
+  }
 
   private updateJoy(x: number, y: number): void {
     let dx = x - this.joyOx;
     let dy = y - this.joyOy;
-    const max = 46;
     const m = Math.hypot(dx, dy);
-    if (m > max) {
-      dx = (dx / m) * max;
-      dy = (dy / m) * max;
+    if (m > STICK_RADIUS) {
+      dx = (dx / m) * STICK_RADIUS;
+      dy = (dy / m) * STICK_RADIUS;
     }
-    this.joyX = dx / max;
-    this.joyY = dy / max;
+    const mag = Math.hypot(dx, dy) / STICK_RADIUS;
+    if (mag < STICK_DEADZONE) {
+      this.joyX = 0;
+      this.joyY = 0;
+    } else {
+      const scaled = (mag - STICK_DEADZONE) / (1 - STICK_DEADZONE);
+      this.joyX = (dx / (Math.hypot(dx, dy) || 1)) * scaled;
+      this.joyY = (dy / (Math.hypot(dx, dy) || 1)) * scaled;
+    }
     if (this.knobEl) this.knobEl.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  }
+
+  private placeStick(x: number, y: number, active: boolean): void {
+    if (!this.stickEl) return;
+    const size = this.stickEl.offsetWidth || 112;
+    this.stickEl.classList.toggle("active", active);
+    this.stickEl.classList.toggle("idle", !active);
+    this.stickEl.style.left = `${x - size / 2}px`;
+    this.stickEl.style.top = `${y - size / 2}px`;
+    this.stickEl.style.right = "auto";
+    this.stickEl.style.bottom = "auto";
+  }
+
+  private parkStick(): void {
+    if (!this.stickEl) return;
+    this.stickEl.classList.remove("active");
+    this.stickEl.classList.add("idle");
+    this.stickEl.style.left = "";
+    this.stickEl.style.top = "";
+    this.stickEl.style.right = "";
+    this.stickEl.style.bottom = "";
+    if (this.knobEl) this.knobEl.style.transform = "translate(-50%, -50%)";
   }
 }

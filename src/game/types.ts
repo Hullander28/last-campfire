@@ -174,5 +174,7 @@ export interface HudSnapshot {
   treesChopped: number;
   usingGamepad: boolean;
   usingTouch: boolean;
+  touchUi: boolean;
   fifthLabel: string;
+  attackLabel: string;
 }
