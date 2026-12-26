@@ -293,107 +293,251 @@ export function makeCampfire(): { group: THREE.Group; flames: THREE.Mesh[]; ligh
   return { group, flames, light, glow };
 }
 
+export const CABIN_HX = 3.22;
+export const CABIN_HZ = 2.78;
+export const CABIN_WALL = 0.24;
+export const CABIN_DOOR_HALF = 1.05;
+export const CABIN_WALL_H = 4.08;
+export const CABIN_CHIMNEY = { x: -1.72, z: -0.62, smokeY: 7.35 };
+
+function roofMat(color: number, opacity = 1): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.86,
+    metalness: 0.04,
+    flatShading: true,
+    transparent: opacity < 1,
+    opacity,
+  });
+}
+
+function addLogWall(
+  g: THREE.Group,
+  wood: THREE.Material,
+  axis: "x" | "z",
+  along: number,
+  y: number,
+  fixed: number,
+  skipCenter = 0,
+): void {
+  if (skipCenter > 0 && axis === "x") {
+    const half = along / 2;
+    const leftLen = half - skipCenter;
+    const rightLen = half - skipCenter;
+    if (leftLen > 0.2) {
+      const logL = mesh(new THREE.CylinderGeometry(0.16, 0.16, leftLen, 6), wood);
+      logL.rotation.z = Math.PI / 2;
+      logL.position.set(-skipCenter - leftLen / 2, y, fixed);
+      g.add(logL);
+    }
+    if (rightLen > 0.2) {
+      const logR = mesh(new THREE.CylinderGeometry(0.16, 0.16, rightLen, 6), wood);
+      logR.rotation.z = Math.PI / 2;
+      logR.position.set(skipCenter + rightLen / 2, y, fixed);
+      g.add(logR);
+    }
+    return;
+  }
+  const log = mesh(new THREE.CylinderGeometry(0.16, 0.16, along, 6), wood);
+  if (axis === "x") {
+    log.rotation.z = Math.PI / 2;
+    log.position.set(0, y, fixed);
+  } else {
+    log.rotation.x = Math.PI / 2;
+    log.position.set(fixed, y, 0);
+  }
+  g.add(log);
+}
+
 export function makeCabin(level: number): THREE.Group {
   const g = new THREE.Group();
   const wood = mat(level > 1 ? 0x8a5830 : 0x744828);
   const dark = mat(0x3a2818);
   const stone = mat(0x5c656e);
-  const foundation = mesh(new THREE.BoxGeometry(4.05, 0.3, 3.4), stone);
-  foundation.position.y = 0.15;
+  const floorWood = mat(0xc48a4a);
+  const hx = CABIN_HX;
+  const hz = CABIN_HZ;
+  const wallH = CABIN_WALL_H;
+  const doorHalf = CABIN_DOOR_HALF;
+
+  const foundation = mesh(new THREE.BoxGeometry(hx * 2 + 0.42, 0.32, hz * 2 + 0.42), stone);
+  foundation.position.y = 0.16;
   g.add(foundation);
-  const body = mesh(new THREE.BoxGeometry(3.7, 2.28, 3.1), wood);
-  body.position.y = 1.32;
-  g.add(body);
-  for (let i = 0; i < 7; i++) {
-    const y = 0.4 + i * 0.3;
-    const logF = mesh(new THREE.CylinderGeometry(0.15, 0.15, 3.85, 6), wood);
-    logF.rotation.z = Math.PI / 2;
-    logF.position.set(0, y, 1.58);
-    g.add(logF);
-    const logB = mesh(new THREE.CylinderGeometry(0.15, 0.15, 3.85, 6), wood);
-    logB.rotation.z = Math.PI / 2;
-    logB.position.set(0, y, -1.58);
-    g.add(logB);
-    const logL = mesh(new THREE.CylinderGeometry(0.15, 0.15, 3.25, 6), wood);
-    logL.rotation.x = Math.PI / 2;
-    logL.position.set(-1.88, y, 0);
-    g.add(logL);
-    const logR = mesh(new THREE.CylinderGeometry(0.15, 0.15, 3.25, 6), wood);
-    logR.rotation.x = Math.PI / 2;
-    logR.position.set(1.88, y, 0);
-    g.add(logR);
+
+  const floor = mesh(new THREE.BoxGeometry(hx * 2 - 0.28, 0.1, hz * 2 - 0.28), floorWood, false, true);
+  floor.position.y = 0.34;
+  g.add(floor);
+  for (let i = 0; i < 9; i++) {
+    const plank = mesh(new THREE.BoxGeometry(hx * 2 - 0.42, 0.04, 0.42), mat(i % 2 ? 0xb57a3c : 0xd09858), false, true);
+    plank.position.set(0, 0.4, -hz + 0.42 + i * 0.58);
+    g.add(plank);
+  }
+
+  const wallY = 0.32 + wallH / 2;
+  const back = mesh(new THREE.BoxGeometry(hx * 2, wallH, CABIN_WALL), wood);
+  back.position.set(0, wallY, -hz);
+  g.add(back);
+  const left = mesh(new THREE.BoxGeometry(CABIN_WALL, wallH, hz * 2), wood);
+  left.position.set(-hx, wallY, 0);
+  g.add(left);
+  const right = mesh(new THREE.BoxGeometry(CABIN_WALL, wallH, hz * 2), wood);
+  right.position.set(hx, wallY, 0);
+  g.add(right);
+  const frontW = hx - doorHalf;
+  const frontL = mesh(new THREE.BoxGeometry(frontW, wallH, CABIN_WALL), wood);
+  frontL.position.set(-(doorHalf + frontW / 2), wallY, hz);
+  g.add(frontL);
+  const frontR = mesh(new THREE.BoxGeometry(frontW, wallH, CABIN_WALL), wood);
+  frontR.position.set(doorHalf + frontW / 2, wallY, hz);
+  g.add(frontR);
+  const lintel = mesh(new THREE.BoxGeometry(doorHalf * 2 + 0.18, 0.42, CABIN_WALL + 0.04), wood);
+  lintel.position.set(0, 0.32 + wallH - 0.28, hz);
+  g.add(lintel);
+
+  for (let i = 0; i < 11; i++) {
+    const y = 0.52 + i * 0.34;
+    if (y > wallH + 0.1) break;
+    addLogWall(g, wood, "x", hx * 2 + 0.18, y, hz + 0.08, y < 2.55 ? doorHalf + 0.08 : 0);
+    addLogWall(g, wood, "x", hx * 2 + 0.18, y, -hz - 0.08);
+    addLogWall(g, wood, "z", hz * 2 + 0.12, y, -hx - 0.08);
+    addLogWall(g, wood, "z", hz * 2 + 0.12, y, hx + 0.08);
     for (const [x, z] of [
-      [-1.88, 1.58],
-      [1.88, 1.58],
-      [-1.88, -1.58],
-      [1.88, -1.58],
+      [-hx, hz],
+      [hx, hz],
+      [-hx, -hz],
+      [hx, -hz],
     ] as const) {
-      const end = mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.18, 6), mat(0xd0aa72), false, true);
+      const end = mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.2, 6), mat(0xd0aa72), false, true);
       end.rotation.z = Math.PI / 2;
       end.position.set(x, y, z);
       g.add(end);
     }
   }
-  const roofL = mesh(new THREE.BoxGeometry(4.7, 0.2, 2.55), mat(0x2c3844));
-  roofL.position.set(0, 3.05, -0.92);
-  roofL.rotation.x = 0.68;
-  g.add(roofL);
-  const roofR = mesh(new THREE.BoxGeometry(4.7, 0.2, 2.55), mat(0x2c3844));
-  roofR.position.set(0, 3.05, 0.92);
-  roofR.rotation.x = -0.68;
-  g.add(roofR);
-  const snowL = mesh(new THREE.BoxGeometry(4.82, 0.18, 2.28), mat(0xf7fbfe), false, true);
-  snowL.position.set(0, 3.26, -0.82);
-  snowL.rotation.x = 0.68;
-  g.add(snowL);
-  const snowR = mesh(new THREE.BoxGeometry(4.82, 0.18, 2.28), mat(0xf7fbfe), false, true);
-  snowR.position.set(0, 3.26, 0.82);
-  snowR.rotation.x = -0.68;
-  g.add(snowR);
-  const ridge = mesh(new THREE.BoxGeometry(4.86, 0.16, 0.32), mat(0xf4f9fc), false, true);
-  ridge.position.set(0, 3.72, 0);
-  g.add(ridge);
-  const gable = mesh(new THREE.ConeGeometry(1.7, 1.15, 4), wood);
-  gable.rotation.y = Math.PI / 4;
-  gable.position.set(0, 3.05, 1.52);
-  gable.scale.set(1.15, 1, 0.18);
-  g.add(gable);
-  const chimney = mesh(new THREE.BoxGeometry(0.58, 1.7, 0.58), stone);
-  chimney.position.set(-1.22, 3.42, -0.42);
-  g.add(chimney);
-  const cap = mesh(new THREE.BoxGeometry(0.72, 0.14, 0.72), mat(0x4a525a));
-  cap.position.set(-1.22, 4.28, -0.42);
-  g.add(cap);
-  const door = mesh(new THREE.BoxGeometry(0.82, 1.46, 0.08), dark);
-  door.position.set(0, 0.96, 1.62);
-  g.add(door);
-  const knob = mesh(new THREE.SphereGeometry(0.05, 6, 5), mat(0xc4a060, { metalness: 0.4 }), false, false);
-  knob.position.set(0.28, 0.96, 1.68);
-  g.add(knob);
-  const winMat = mat(0xffd080, { emissive: 0xffb040, emissiveIntensity: 2.4, roughness: 0.22 });
-  for (const x of [-1.18, 1.18]) {
-    const frame = mesh(new THREE.BoxGeometry(0.68, 0.68, 0.06), dark, false, false);
-    frame.position.set(x, 1.48, 1.62);
+
+  const doorFrameL = mesh(new THREE.BoxGeometry(0.14, 2.55, 0.16), dark);
+  doorFrameL.position.set(-doorHalf, 1.58, hz + 0.08);
+  g.add(doorFrameL);
+  const doorFrameR = mesh(new THREE.BoxGeometry(0.14, 2.55, 0.16), dark);
+  doorFrameR.position.set(doorHalf, 1.58, hz + 0.08);
+  g.add(doorFrameR);
+  const doorSwing = mesh(new THREE.BoxGeometry(0.1, 2.42, 1.18), dark);
+  doorSwing.position.set(-doorHalf - 0.08, 1.52, hz + 0.62);
+  doorSwing.rotation.y = 1.15;
+  g.add(doorSwing);
+
+  const winMat = mat(0xffd080, { emissive: 0xffb040, emissiveIntensity: 2.6, roughness: 0.22 });
+  const addWindow = (x: number, y: number, z: number, yaw: number): void => {
+    const frame = mesh(new THREE.BoxGeometry(0.78, 0.78, 0.08), dark, false, false);
+    frame.position.set(x, y, z);
+    frame.rotation.y = yaw;
     g.add(frame);
-    const w = mesh(new THREE.BoxGeometry(0.5, 0.5, 0.05), winMat, false, false);
-    w.position.set(x, 1.48, 1.66);
+    const w = mesh(new THREE.BoxGeometry(0.58, 0.58, 0.06), winMat, false, false);
+    w.position.set(x + Math.sin(yaw) * 0.04, y, z + Math.cos(yaw) * 0.04);
+    w.rotation.y = yaw;
     g.add(w);
-    const mullV = mesh(new THREE.BoxGeometry(0.045, 0.5, 0.04), dark, false, false);
-    mullV.position.set(x, 1.48, 1.69);
-    g.add(mullV);
-    const mullH = mesh(new THREE.BoxGeometry(0.5, 0.045, 0.04), dark, false, false);
-    mullH.position.set(x, 1.48, 1.69);
-    g.add(mullH);
-  }
-  const cabinLight = new THREE.PointLight(0xffb060, 4.4 + level, 14, 1.5);
-  cabinLight.position.set(0, 1.7, 1.9);
+  };
+  addWindow(-1.72, 2.15, hz + 0.1, 0);
+  addWindow(1.72, 2.15, hz + 0.1, 0);
+  addWindow(-hx - 0.1, 2.15, 0.2, Math.PI / 2);
+  addWindow(hx + 0.1, 2.15, -0.35, -Math.PI / 2);
+
+  const hearth = mesh(new THREE.BoxGeometry(1.35, 1.15, 0.72), stone);
+  hearth.position.set(-1.55, 0.92, -hz + 0.52);
+  g.add(hearth);
+  const fireBox = mesh(
+    new THREE.BoxGeometry(0.72, 0.42, 0.28),
+    mat(0xff6a22, { emissive: 0xff4a10, emissiveIntensity: 2.2, roughness: 0.3 }),
+    false,
+    false,
+  );
+  fireBox.position.set(-1.55, 0.72, -hz + 0.82);
+  g.add(fireBox);
+  const bed = mesh(new THREE.BoxGeometry(1.85, 0.22, 0.92), mat(0x6a4a32));
+  bed.position.set(1.55, 0.5, -1.55);
+  g.add(bed);
+  const bedroll = mesh(new THREE.CylinderGeometry(0.2, 0.2, 1.55, 8), mat(0x8a6a48));
+  bedroll.rotation.z = Math.PI / 2;
+  bedroll.position.set(1.55, 0.68, -1.55);
+  g.add(bedroll);
+  const pillow = mesh(new THREE.BoxGeometry(0.42, 0.16, 0.55), mat(0xd8c4a0), false, true);
+  pillow.position.set(2.18, 0.7, -1.55);
+  g.add(pillow);
+
+  const roof = new THREE.Group();
+  roof.name = "cabinRoof";
+  const pitch = 0.58;
+  const halfSpan = hz + 0.62;
+  const slopeLen = halfSpan / Math.cos(pitch);
+  const eaveY = 0.32 + wallH + 0.08;
+  const ridgeY = eaveY + halfSpan * Math.tan(pitch);
+  const midY = (eaveY + ridgeY) / 2;
+  const midZ = halfSpan / 2;
+  const roofDark = roofMat(0x2c3844);
+  const snowMat = roofMat(0xf7fbfe);
+  const ridgeMat = roofMat(0xf4f9fc);
+  const gableMat = roofMat(level > 1 ? 0x8a5830 : 0x744828);
+  const chimMat = roofMat(0x5c656e);
+  const capMat = roofMat(0x4a525a);
+
+  const roofBack = mesh(new THREE.BoxGeometry(hx * 2 + 1.2, 0.2, slopeLen), roofDark);
+  roofBack.position.set(0, midY, -midZ);
+  roofBack.rotation.x = -pitch;
+  roof.add(roofBack);
+  const roofFront = mesh(new THREE.BoxGeometry(hx * 2 + 1.2, 0.2, slopeLen), roofDark);
+  roofFront.position.set(0, midY, midZ);
+  roofFront.rotation.x = pitch;
+  roof.add(roofFront);
+  const snowLift = 0.16;
+  const snowBack = mesh(new THREE.BoxGeometry(hx * 2 + 1.34, 0.14, slopeLen - 0.18), snowMat, false, true);
+  snowBack.position.set(0, midY + snowLift, -midZ);
+  snowBack.rotation.x = -pitch;
+  roof.add(snowBack);
+  const snowFront = mesh(new THREE.BoxGeometry(hx * 2 + 1.34, 0.14, slopeLen - 0.18), snowMat, false, true);
+  snowFront.position.set(0, midY + snowLift, midZ);
+  snowFront.rotation.x = pitch;
+  roof.add(snowFront);
+  const ridge = mesh(new THREE.BoxGeometry(hx * 2 + 1.4, 0.2, 0.42), ridgeMat, false, true);
+  ridge.position.set(0, ridgeY + 0.04, 0);
+  roof.add(ridge);
+
+  const gableH = ridgeY - (0.32 + wallH) + 0.08;
+  const gableFront = mesh(new THREE.ConeGeometry(hx * 0.98, gableH, 4), gableMat);
+  gableFront.rotation.y = Math.PI / 4;
+  gableFront.position.set(0, 0.32 + wallH + gableH / 2, hz - 0.02);
+  gableFront.scale.set(1.12, 1, 0.14);
+  roof.add(gableFront);
+  const gableBack = mesh(new THREE.ConeGeometry(hx * 0.98, gableH, 4), gableMat);
+  gableBack.rotation.y = Math.PI / 4;
+  gableBack.position.set(0, 0.32 + wallH + gableH / 2, -hz + 0.02);
+  gableBack.scale.set(1.12, 1, 0.14);
+  roof.add(gableBack);
+
+  const chimney = mesh(new THREE.BoxGeometry(0.68, 2.35, 0.68), chimMat);
+  chimney.position.set(CABIN_CHIMNEY.x, ridgeY + 0.35, CABIN_CHIMNEY.z);
+  roof.add(chimney);
+  const cap = mesh(new THREE.BoxGeometry(0.84, 0.16, 0.84), capMat);
+  cap.position.set(CABIN_CHIMNEY.x, ridgeY + 1.58, CABIN_CHIMNEY.z);
+  roof.add(cap);
+  g.add(roof);
+  g.userData.roof = roof;
+  g.userData.roofMats = [roofDark, snowMat, ridgeMat, gableMat, chimMat, capMat];
+
+  const cabinLight = new THREE.PointLight(0xffc078, 11 + level * 1.4, 20, 1.35);
+  cabinLight.position.set(0, 2.8, 0.15);
   g.add(cabinLight);
+  const hearthLight = new THREE.PointLight(0xff8a40, 5.2 + level * 0.8, 12, 1.5);
+  hearthLight.position.set(-1.55, 1.35, -hz + 0.9);
+  g.add(hearthLight);
+  const porchLight = new THREE.PointLight(0xffb060, 3.2 + level, 12, 1.5);
+  porchLight.position.set(0, 2.1, hz + 0.8);
+  g.add(porchLight);
+
   if (level > 1) {
-    const porch = mesh(new THREE.BoxGeometry(4.0, 0.12, 1.28), mat(0x6a4428));
-    porch.position.set(0, 0.24, 2.22);
+    const porch = mesh(new THREE.BoxGeometry(hx * 2 - 0.2, 0.12, 1.55), mat(0x6a4428));
+    porch.position.set(0, 0.26, hz + 0.95);
     g.add(porch);
-    const step = mesh(new THREE.BoxGeometry(1.1, 0.1, 0.4), mat(0x5a3c24));
-    step.position.set(0, 0.12, 2.95);
+    const step = mesh(new THREE.BoxGeometry(1.35, 0.1, 0.46), mat(0x5a3c24));
+    step.position.set(0, 0.12, hz + 1.85);
     g.add(step);
   }
   return g;
