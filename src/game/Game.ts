@@ -7,6 +7,11 @@ import { isLandscapePhone, isPortraitPhone, lockLandscapePlay, viewportSize, wan
 import {
   makeArrow,
   makeBear,
+  CABIN_CHIMNEY,
+  CABIN_DOOR_HALF,
+  CABIN_HX,
+  CABIN_HZ,
+  CABIN_WALL,
   makeCabin,
   makeCampfire,
   makeDeer,
@@ -68,6 +73,17 @@ declare global {
       placing: () => boolean;
       trees: () => { x: number; z: number; scale: number; felled: boolean }[];
       rocks: () => { x: number; z: number; r: number }[];
+      start: () => void;
+      placeCabin: (x: number, z: number, yaw?: number) => void;
+      teleport: (x: number, z: number) => void;
+      spawnWolfAt: (x: number, z: number) => void;
+      insideCabin: () => boolean;
+      rest: () => void;
+      cabin: () => { x: number; z: number; yaw: number; level: number };
+      audio: () => { started: boolean; muted: boolean; silenced: boolean; ctx: string; master: number; music: number };
+      setNight: () => void;
+      playerMesh: () => { x: number; y: number; z: number; visible: boolean };
+      roofFade: () => number;
     };
   }
 }
@@ -86,6 +102,9 @@ export class Game {
   private fire: ReturnType<typeof makeCampfire>;
   private playerVis: ReturnType<typeof makePlayer>;
   private cabinGroup: THREE.Group | null = null;
+  private cabinRoof: THREE.Group | null = null;
+  private cabinRoofMats: THREE.MeshStandardMaterial[] = [];
+  private cabinRoofFade = 1;
   private cabinX = -5.6;
   private cabinZ = -4.8;
   private cabinYaw = 0.4;
@@ -289,6 +308,54 @@ export class Game {
       placing: () => !!this.placeMode,
       trees: () => this.trees.map((t) => ({ x: t.x, z: t.z, scale: t.scale, felled: t.felled })),
       rocks: () => this.rocks.map((r) => ({ x: r.x, z: r.z, r: r.r })),
+      start: () => this.startNew(),
+      placeCabin: (x, z, yaw = 0) => {
+        this.cabinX = x;
+        this.cabinZ = z;
+        this.cabinYaw = yaw;
+        this.cabinLevel = Math.max(1, this.cabinLevel);
+        this.rebuildCabin();
+      },
+      teleport: (x, z) => {
+        this.playerX = x;
+        this.playerZ = z;
+        this.velX = 0;
+        this.velZ = 0;
+        this.camFollowReady = false;
+      },
+      spawnWolfAt: (x, z) => {
+        const w: WolfState = {
+          id: this.id(),
+          x,
+          z,
+          yaw: 0,
+          hp: 6,
+          alive: true,
+          stunned: 0,
+          attackCd: 0,
+          target: "player",
+        };
+        this.wolves.push(w);
+        const mesh = makeWolf();
+        mesh.scale.setScalar(1.22);
+        mesh.position.set(w.x, 0, w.z);
+        this.scene.add(mesh);
+        this.wolfMeshes.set(w.id, mesh);
+      },
+      insideCabin: () => this.playerInsideCabin(),
+      rest: () => this.tryRest(),
+      cabin: () => ({ x: this.cabinX, z: this.cabinZ, yaw: this.cabinYaw, level: this.cabinLevel }),
+      audio: () => this.audio.debugState(),
+      setNight: () => {
+        this.cycleT = DAY + DUSK + 6;
+      },
+      playerMesh: () => ({
+        x: this.playerVis.group.position.x,
+        y: this.playerVis.group.position.y,
+        z: this.playerVis.group.position.z,
+        visible: this.playerVis.group.visible,
+      }),
+      roofFade: () => this.cabinRoofFade,
     };
   }
 
@@ -713,10 +780,16 @@ export class Game {
   private rebuildCabin(): void {
     if (this.cabinGroup) this.scene.remove(this.cabinGroup);
     this.cabinGroup = null;
+    this.cabinRoof = null;
+    this.cabinRoofMats = [];
     if (this.cabinLevel <= 0) return;
     this.cabinGroup = makeCabin(this.cabinLevel);
     this.cabinGroup.position.set(this.cabinX, 0, this.cabinZ);
     this.cabinGroup.rotation.y = this.cabinYaw;
+    this.cabinRoof = (this.cabinGroup.userData.roof as THREE.Group | undefined) ?? null;
+    this.cabinRoofMats = (this.cabinGroup.userData.roofMats as THREE.MeshStandardMaterial[] | undefined) ?? [];
+    this.cabinRoofFade = this.playerInsideCabin() ? 0.08 : 1;
+    this.applyCabinRoofFade();
     this.scene.add(this.cabinGroup);
   }
 
@@ -889,6 +962,10 @@ export class Game {
   }
 
   private fifthAction(): void {
+    if (this.playerInsideCabin()) {
+      this.tryRest();
+      return;
+    }
     const { phase } = this.phaseInfo();
     if (phase === "day" || phase === "dawn") {
       this.tool = this.tool === "bow" ? "axe" : "bow";
@@ -899,21 +976,30 @@ export class Game {
   }
 
   private tryRest(): void {
-    const nearCabin = this.cabinLevel > 0 && dist(this.playerX, this.playerZ, this.cabinX, this.cabinZ) < 4.2;
+    const inside = this.playerInsideCabin();
+    const nearCabin = this.cabinLevel > 0 && dist(this.playerX, this.playerZ, this.cabinX, this.cabinZ) < 5.4;
     const nearFire = dist(this.playerX, this.playerZ, 0, 0) < 4;
-    if (!nearCabin && !nearFire) {
-      this.toastMsg("Rest by the cabin or campfire.");
+    if (!inside && !nearCabin && !nearFire) {
+      this.toastMsg("Rest inside the cabin or by the campfire.");
       return;
     }
-    if (this.wolves.some((w) => w.alive && dist(w.x, w.z, this.playerX, this.playerZ) < 10)) {
+    if (!inside && this.wolves.some((w) => w.alive && dist(w.x, w.z, this.playerX, this.playerZ) < 10)) {
       this.toastMsg("Wolves are too close to rest.");
       return;
     }
-    this.cycleT = CYCLE - 0.1;
-    this.health = clamp(this.health + 18 + this.cabinLevel * 6, 0, 100);
-    this.warmth = clamp(this.warmth + 20, 0, 100);
-    this.hunger = clamp(this.hunger - 10, 0, 100);
-    this.toastMsg("You rest until dawn.");
+    const { phase } = this.phaseInfo();
+    const night = phase === "night" || phase === "dusk";
+    if (night) this.cycleT = CYCLE - 0.1;
+    this.health = clamp(this.health + 18 + this.cabinLevel * 6 + (inside ? 8 : 0), 0, 100);
+    this.warmth = clamp(this.warmth + 22 + (inside ? 10 : 0), 0, 100);
+    this.hunger = clamp(this.hunger + (inside ? 14 : -8), 0, 100);
+    this.toastMsg(
+      inside
+        ? night
+          ? "You rest safely in the cabin until dawn."
+          : "You rest by the cabin hearth. Warmth and strength return."
+        : "You rest until dawn.",
+    );
   }
 
   private craft(id: string): void {
@@ -995,6 +1081,10 @@ export class Game {
   private interact(): void {
     if (this.placeMode) {
       this.confirmPlace();
+      return;
+    }
+    if (this.playerInsideCabin()) {
+      this.tryRest();
       return;
     }
     const dFire = dist(this.playerX, this.playerZ, 0, 0);
@@ -1686,36 +1776,92 @@ export class Game {
     this.pushOutCircle(ox + ax * t, oz + az * t, radius);
   }
 
+  private cabinLocal(x: number, z: number): { lx: number; lz: number } {
+    const dx = x - this.cabinX;
+    const dz = z - this.cabinZ;
+    const c = Math.cos(this.cabinYaw);
+    const s = Math.sin(this.cabinYaw);
+    return { lx: dx * c - dz * s, lz: dx * s + dz * c };
+  }
+
+  private cabinWorld(lx: number, lz: number): { x: number; z: number } {
+    const c = Math.cos(this.cabinYaw);
+    const s = Math.sin(this.cabinYaw);
+    return { x: this.cabinX + lx * c + lz * s, z: this.cabinZ - lx * s + lz * c };
+  }
+
+  private playerInsideCabin(): boolean {
+    if (this.cabinLevel <= 0) return false;
+    const { lx, lz } = this.cabinLocal(this.playerX, this.playerZ);
+    const innerX = CABIN_HX - CABIN_WALL - 0.08;
+    const innerZ = CABIN_HZ - CABIN_WALL - 0.08;
+    return Math.abs(lx) < innerX && lz < innerZ && lz > -innerZ;
+  }
+
+  private pushCircleFromAabb(
+    lx: number,
+    lz: number,
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number,
+    radius: number,
+  ): { lx: number; lz: number } {
+    const cx = clamp(lx, minX, maxX);
+    const cz = clamp(lz, minZ, maxZ);
+    const inside = lx >= minX && lx <= maxX && lz >= minZ && lz <= maxZ;
+    if (inside) {
+      const penL = lx - minX;
+      const penR = maxX - lx;
+      const penB = lz - minZ;
+      const penF = maxZ - lz;
+      const nearest = Math.min(penL, penR, penB, penF);
+      if (nearest === penL) lx = minX - radius;
+      else if (nearest === penR) lx = maxX + radius;
+      else if (nearest === penB) lz = minZ - radius;
+      else lz = maxZ + radius;
+      return { lx, lz };
+    }
+    const ox = lx - cx;
+    const oz = lz - cz;
+    const d = Math.hypot(ox, oz);
+    if (d >= radius || d < 1e-5) return { lx, lz };
+    const push = (radius - d) / d;
+    return { lx: lx + ox * push, lz: lz + oz * push };
+  }
+
   private pushOutCabin(): void {
     if (this.cabinLevel <= 0) return;
     const radius = PLAYER_RADIUS;
-    const hx = 2.2;
-    const hz = this.cabinLevel > 1 ? 2.35 : 1.9;
-    const dx = this.playerX - this.cabinX;
-    const dz = this.playerZ - this.cabinZ;
-    const c = Math.cos(this.cabinYaw);
-    const s = Math.sin(this.cabinYaw);
-    let lx = dx * c - dz * s;
-    let lz = dx * s + dz * c;
-    const inside = Math.abs(lx) <= hx && Math.abs(lz) <= hz;
-    if (inside) {
-      const penX = hx - Math.abs(lx);
-      const penZ = hz - Math.abs(lz);
-      if (penX < penZ) lx = (lx >= 0 ? 1 : -1) * (hx + radius);
-      else lz = (lz >= 0 ? 1 : -1) * (hz + radius);
-    } else {
-      const cx = clamp(lx, -hx, hx);
-      const cz = clamp(lz, -hz, hz);
-      const ox = lx - cx;
-      const oz = lz - cz;
-      const d = Math.hypot(ox, oz);
-      if (d >= radius || d < 1e-5) return;
-      const push = (radius - d) / d;
-      lx += ox * push;
-      lz += oz * push;
+    let { lx, lz } = this.cabinLocal(this.playerX, this.playerZ);
+    const hx = CABIN_HX;
+    const hz = CABIN_HZ;
+    const t = CABIN_WALL;
+    const door = CABIN_DOOR_HALF;
+    const walls: [number, number, number, number][] = [
+      [-hx - t, hx + t, -hz - t, -hz + t],
+      [-hx - t, -hx + t, -hz, hz],
+      [hx - t, hx + t, -hz, hz],
+      [-hx, -door, hz - t, hz + t],
+      [door, hx, hz - t, hz + t],
+    ];
+    for (const [minX, maxX, minZ, maxZ] of walls) {
+      const next = this.pushCircleFromAabb(lx, lz, minX, maxX, minZ, maxZ, radius);
+      lx = next.lx;
+      lz = next.lz;
     }
-    this.playerX = this.cabinX + lx * c + lz * s;
-    this.playerZ = this.cabinZ - lx * s + lz * c;
+    const world = this.cabinWorld(lx, lz);
+    this.playerX = world.x;
+    this.playerZ = world.z;
+  }
+
+  private blockCreatureFromCabin(x: number, z: number, radius: number): { x: number; z: number } {
+    if (this.cabinLevel <= 0) return { x, z };
+    let { lx, lz } = this.cabinLocal(x, z);
+    const hx = CABIN_HX + 0.12;
+    const hz = CABIN_HZ + 0.12;
+    const next = this.pushCircleFromAabb(lx, lz, -hx, hx, -hz, hz, radius);
+    return this.cabinWorld(next.lx, next.lz);
   }
 
   private updateDeer(dt: number): void {
@@ -1748,7 +1894,11 @@ export class Game {
 
   private inWarmLight(x: number, z: number): boolean {
     if (dist(x, z, 0, 0) < this.fireRadius()) return true;
-    if (this.cabinLevel > 0 && dist(x, z, this.cabinX, this.cabinZ) < 3.4 + this.cabinLevel) return true;
+    if (this.cabinLevel > 0 && dist(x, z, this.cabinX, this.cabinZ) < 5.2 + this.cabinLevel) return true;
+    if (this.cabinLevel > 0) {
+      const { lx, lz } = this.cabinLocal(x, z);
+      if (Math.abs(lx) < CABIN_HX - 0.1 && Math.abs(lz) < CABIN_HZ - 0.1) return true;
+    }
     if (this.floors.some((f) => dist(x, z, f.x, f.z) < 1.1) && dist(x, z, 0, 0) < this.fireRadius() + 3) return true;
     for (const l of this.lanterns) {
       if (dist(x, z, l.x, l.z) < 5.2) return true;
@@ -1830,13 +1980,21 @@ export class Game {
       const spd = hesitate ? 1.6 : fireOut ? 4.4 : 3.3;
       w.x += (dx / m) * spd * dt;
       w.z += (dz / m) * spd * dt;
+      const blocked = this.blockCreatureFromCabin(w.x, w.z, 0.78);
+      w.x = blocked.x;
+      w.z = blocked.z;
       w.yaw = Math.atan2(dx, dz);
       if (mesh) {
         mesh.position.set(w.x, 0, w.z);
         mesh.rotation.y = w.yaw;
       }
 
-      if (!wall && dist(w.x, w.z, this.playerX, this.playerZ) < 1.35 && w.attackCd <= 0) {
+      if (
+        !wall &&
+        !this.playerInsideCabin() &&
+        dist(w.x, w.z, this.playerX, this.playerZ) < 1.35 &&
+        w.attackCd <= 0
+      ) {
         const dmg = fireOut ? 14 : blizzard ? 11 : 8;
         this.health -= dmg;
         w.attackCd = 1.05;
@@ -1866,10 +2024,13 @@ export class Game {
     const spd = d < 12 ? 3.1 : 1.2;
     this.bear.x += (dx / m) * spd * dt;
     this.bear.z += (dz / m) * spd * dt;
+    const blocked = this.blockCreatureFromCabin(this.bear.x, this.bear.z, 1.35);
+    this.bear.x = blocked.x;
+    this.bear.z = blocked.z;
     this.bear.yaw = Math.atan2(dx, dz);
     this.bearMesh.position.set(this.bear.x, 0, this.bear.z);
     this.bearMesh.rotation.y = this.bear.yaw;
-    if (d < 2.2 && this.bear.attackCd <= 0) {
+    if (d < 2.2 && this.bear.attackCd <= 0 && !this.playerInsideCabin()) {
       this.health -= 18;
       this.bear.attackCd = 1.3;
       this.shake = 0.35;
@@ -2158,11 +2319,11 @@ export class Game {
     if (this.cabinLevel > 0 && Math.random() < dt * 2.4) {
       const puff = makeSmokePuff();
       const yaw = this.cabinYaw;
-      const lx = -1.22;
-      const lz = -0.42;
+      const lx = CABIN_CHIMNEY.x;
+      const lz = CABIN_CHIMNEY.z;
       puff.position.set(
         this.cabinX + lx * Math.cos(yaw) + lz * Math.sin(yaw),
-        4.45,
+        CABIN_CHIMNEY.smokeY,
         this.cabinZ - lx * Math.sin(yaw) + lz * Math.cos(yaw),
       );
       this.scene.add(puff);
@@ -2178,11 +2339,32 @@ export class Game {
       if (puff.life <= 0) this.scene.remove(puff.mesh);
     }
     this.smoke = this.smoke.filter((s) => s.life > 0);
+    this.updateCabinRoof(dt);
+  }
+
+  private updateCabinRoof(dt: number): void {
+    if (!this.cabinRoof) return;
+    const target = this.playerInsideCabin() ? 0 : 1;
+    this.cabinRoofFade = damp(this.cabinRoofFade, target, 10, dt);
+    this.applyCabinRoofFade();
+  }
+
+  private applyCabinRoofFade(): void {
+    if (!this.cabinRoof) return;
+    const fade = this.cabinRoofFade;
+    this.cabinRoof.visible = fade > 0.08;
+    for (const material of this.cabinRoofMats) {
+      material.transparent = fade < 0.98;
+      material.opacity = fade;
+      material.depthWrite = fade > 0.55;
+      material.needsUpdate = true;
+    }
   }
 
   private promptText(): string {
     if (this.craftOpen || this.buildOpen) return "";
     if (this.placeMode) return "Rotate, then tap snow or Place";
+    if (this.playerInsideCabin()) return "Rest — tap Rest or press E / F";
     if (dist(this.playerX, this.playerZ, 31.2, 30.4) < 3.2 && this.bear.alive) return "Grizzly guards the sled";
     return "";
   }
@@ -2234,7 +2416,7 @@ export class Game {
       usingGamepad: this.input.state.usingGamepad,
       usingTouch: this.input.state.usingTouch,
       touchUi: wantsTouchUi(this.input.state.usingTouch),
-      fifthLabel: phase === "day" || phase === "dawn" ? "Swap" : "Rest",
+      fifthLabel: this.playerInsideCabin() || !(phase === "day" || phase === "dawn") ? "Rest" : "Swap",
       attackLabel: this.tool === "bow" ? "Bow" : "Attack",
     };
     this.hud.render(snap);
