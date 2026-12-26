@@ -78,6 +78,7 @@ const empty = (): InputState => ({
 
 const STICK_RADIUS = 54;
 const STICK_DEADZONE = 0.12;
+const PLACE_TAP_SLOP = 10;
 
 export class Input {
   state: InputState = empty();
@@ -100,18 +101,23 @@ export class Input {
   private placeMode = false;
   private queuedRotate = 0;
   private escapeHeld = false;
+  private placeTapId: number | null = null;
+  private placeTapX = 0;
+  private placeTapY = 0;
+  private placeTapTravel = 0;
   mouseWorldAim = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
-    canvas.addEventListener("pointerdown", this.onPointerDown);
+    window.addEventListener("pointerdown", this.onPointerDown, true);
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
-    window.addEventListener("pointercancel", this.onPointerUp);
+    window.addEventListener("pointercancel", this.onPointerCancel);
     canvas.addEventListener("lostpointercapture", this.onLostCapture);
     window.addEventListener("blur", this.onBlur);
+    document.addEventListener("visibilitychange", this.onVisibility);
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     canvas.addEventListener("wheel", this.onWheel, { passive: false });
   }
@@ -125,11 +131,15 @@ export class Input {
 
   setGameplayActive(active: boolean): void {
     this.gameplayActive = active;
-    if (!active) this.resetStick();
+    if (!active) {
+      this.resetStick();
+      this.clearPlaceTap();
+    }
   }
 
   setPlaceMode(active: boolean): void {
     this.placeMode = active;
+    if (!active) this.clearPlaceTap();
   }
 
   setChopHeld(held: boolean): void {
@@ -147,8 +157,11 @@ export class Input {
     window.removeEventListener("keyup", this.onKeyUp);
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
-    window.removeEventListener("pointercancel", this.onPointerUp);
+    window.removeEventListener("pointercancel", this.onPointerCancel);
     window.removeEventListener("blur", this.onBlur);
+    document.removeEventListener("visibilitychange", this.onVisibility);
+    window.removeEventListener("pointerdown", this.onPointerDown, true);
+    this.canvas.removeEventListener("lostpointercapture", this.onLostCapture);
     this.canvas.removeEventListener("wheel", this.onWheel);
   }
 
@@ -307,7 +320,15 @@ export class Input {
     this.keys.delete(e.code);
   };
 
+  private isHudControl(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false;
+    return !!target.closest(
+      "button, .panel, .overlay, .craft-panel, .act, .mute-btn, .portrait-dismiss, .drawer-backdrop, .place-bar, .drawer-close, .place-btn, .craft-item",
+    );
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
+    if (this.isHudControl(e.target)) return;
     const rect = this.canvas.getBoundingClientRect();
     this.state.pointerX = e.clientX - rect.left;
     this.state.pointerY = e.clientY - rect.top;
@@ -320,10 +341,11 @@ export class Input {
       const leftHalf = e.clientX < window.innerWidth * 0.5;
       if (leftHalf && this.joyId === null) {
         this.startStick(e);
+        if (this.placeMode) this.beginPlaceTap(e);
         return;
       }
-      if (this.placeMode) {
-        this.state.pointerPressed = true;
+      if (this.placeMode && this.placeTapId === null) {
+        this.beginPlaceTap(e);
       }
       return;
     }
@@ -352,16 +374,25 @@ export class Input {
   private onPointerMove = (e: PointerEvent): void => {
     if (this.joyId === e.pointerId) {
       this.updateJoy(e.clientX, e.clientY);
-      return;
     }
+    if (this.placeTapId === e.pointerId) {
+      this.placeTapTravel = Math.max(this.placeTapTravel, Math.hypot(e.clientX - this.placeTapX, e.clientY - this.placeTapY));
+    }
+    if (this.joyId === e.pointerId && this.placeTapId !== e.pointerId) return;
     const rect = this.canvas.getBoundingClientRect();
     this.state.pointerX = e.clientX - rect.left;
     this.state.pointerY = e.clientY - rect.top;
   };
 
   private onPointerUp = (e: PointerEvent): void => {
+    const placeTap = this.consumePlaceTap(e, true);
     if (this.joyId === e.pointerId) {
       this.resetStick();
+      if (placeTap) this.commitPlaceTap(e);
+      return;
+    }
+    if (placeTap) {
+      this.commitPlaceTap(e);
       return;
     }
     if (e.pointerType === "mouse" || this.mouseHeld) {
@@ -370,18 +401,37 @@ export class Input {
     }
   };
 
+  private onPointerCancel = (e: PointerEvent): void => {
+    this.consumePlaceTap(e, false);
+    if (this.joyId === e.pointerId) this.resetStick();
+    if (e.pointerType === "mouse" || this.mouseHeld) {
+      this.mouseHeld = false;
+      this.state.pointerDown = false;
+    }
+  };
+
   private onLostCapture = (e: PointerEvent): void => {
+    this.consumePlaceTap(e, false);
     if (this.joyId === e.pointerId) this.resetStick();
   };
 
   private onBlur = (): void => {
+    this.resetAllPointers();
+  };
+
+  private onVisibility = (): void => {
+    if (document.hidden) this.resetAllPointers();
+  };
+
+  private resetAllPointers(): void {
     this.resetStick();
+    this.clearPlaceTap();
     this.mouseHeld = false;
     this.state.pointerDown = false;
     this.chopHeld = false;
     this.attackHeld = false;
     this.keys.clear();
-  };
+  }
 
   private startStick(e: PointerEvent): void {
     e.preventDefault();
@@ -389,27 +439,67 @@ export class Input {
     this.joyOx = e.clientX;
     this.joyOy = e.clientY;
     this.state.usingTouch = true;
-    try {
-      this.canvas.setPointerCapture(e.pointerId);
-    } catch {
-      /* iOS Safari may reject capture */
-    }
+    this.capturePointer(e.pointerId);
     this.placeStick(this.joyOx, this.joyOy, true);
     this.updateJoy(e.clientX, e.clientY);
   }
 
   private resetStick(): void {
-    if (this.joyId !== null) {
-      try {
-        if (this.canvas.hasPointerCapture(this.joyId)) this.canvas.releasePointerCapture(this.joyId);
-      } catch {
-        /* ignore */
-      }
-    }
+    if (this.joyId !== null) this.releasePointer(this.joyId);
     this.joyId = null;
     this.joyX = 0;
     this.joyY = 0;
     this.parkStick();
+  }
+
+  private beginPlaceTap(e: PointerEvent): void {
+    this.placeTapId = e.pointerId;
+    this.placeTapX = e.clientX;
+    this.placeTapY = e.clientY;
+    this.placeTapTravel = 0;
+    const rect = this.canvas.getBoundingClientRect();
+    this.state.pointerX = e.clientX - rect.left;
+    this.state.pointerY = e.clientY - rect.top;
+    this.state.touchPointer = true;
+    this.capturePointer(e.pointerId);
+  }
+
+  private consumePlaceTap(e: PointerEvent, allowCommit: boolean): boolean {
+    if (this.placeTapId !== e.pointerId) return false;
+    const travel = Math.max(this.placeTapTravel, Math.hypot(e.clientX - this.placeTapX, e.clientY - this.placeTapY));
+    const tapped = allowCommit && this.placeMode && travel < PLACE_TAP_SLOP;
+    this.clearPlaceTap();
+    return tapped;
+  }
+
+  private commitPlaceTap(e: PointerEvent): void {
+    const rect = this.canvas.getBoundingClientRect();
+    this.state.pointerX = e.clientX - rect.left;
+    this.state.pointerY = e.clientY - rect.top;
+    this.state.pointerPressed = true;
+    this.state.touchPointer = true;
+  }
+
+  private clearPlaceTap(): void {
+    if (this.placeTapId !== null && this.placeTapId !== this.joyId) this.releasePointer(this.placeTapId);
+    this.placeTapId = null;
+    this.placeTapTravel = 0;
+  }
+
+  private capturePointer(id: number): void {
+    try {
+      this.canvas.setPointerCapture(id);
+    } catch {
+      /* iOS Safari may reject capture */
+    }
+  }
+
+  private releasePointer(id: number): void {
+    try {
+      if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
+    } catch {
+      /* ignore */
+    }
   }
 
   private updateJoy(x: number, y: number): void {
