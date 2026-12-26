@@ -51,7 +51,6 @@ body {
 #hud button,
 #hud .panel,
 #hud .overlay,
-#hud .stick,
 #hud .craft-panel,
 #hud .act,
 #hud .mute-btn,
@@ -378,8 +377,13 @@ body {
   background: rgba(12, 18, 26, 0.28);
   border: 2px solid rgba(255, 255, 255, 0.16);
   display: none;
-  pointer-events: none;
+  pointer-events: none !important;
   z-index: 2;
+}
+
+.stick,
+.stick * {
+  pointer-events: none !important;
 }
 
 .stick.show {

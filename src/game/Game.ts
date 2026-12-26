@@ -56,6 +56,21 @@ const NIGHT = 58;
 const DAWN = 14;
 const CYCLE = DAY + DUSK + NIGHT + DAWN;
 const MAP = 56;
+const PLAYER_RADIUS = 0.34;
+const COLLIDE_ITERS = 3;
+
+declare global {
+  interface Window {
+    __lastCampfire?: {
+      player: () => { x: number; z: number };
+      move: () => { x: number; z: number };
+      screen: () => string;
+      placing: () => boolean;
+      trees: () => { x: number; z: number; scale: number; felled: boolean }[];
+      rocks: () => { x: number; z: number; r: number }[];
+    };
+  }
+}
 
 export class Game {
   private canvas: HTMLCanvasElement;
@@ -99,6 +114,7 @@ export class Game {
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private aimPoint = new THREE.Vector3();
   private camTarget = new THREE.Vector3();
+  private camFollowReady = false;
   private shake = 0;
   private titleOrbit = 0;
 
@@ -261,7 +277,19 @@ export class Game {
     window.addEventListener("orientationchange", this.onResize);
     window.visualViewport?.addEventListener("resize", this.onResize);
     this.onResize();
+    this.exposeDebug();
     this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  private exposeDebug(): void {
+    window.__lastCampfire = {
+      player: () => ({ x: this.playerX, z: this.playerZ }),
+      move: () => ({ x: this.input.state.moveX, z: this.input.state.moveZ }),
+      screen: () => this.screen,
+      placing: () => !!this.placeMode,
+      trees: () => this.trees.map((t) => ({ x: t.x, z: t.z, scale: t.scale, felled: t.felled })),
+      rocks: () => this.rocks.map((r) => ({ x: r.x, z: r.z, r: r.r })),
+    };
   }
 
   private id(): number {
@@ -547,6 +575,7 @@ export class Game {
     this.playerX = 0.8;
     this.playerZ = 3.4;
     this.playerYaw = Math.PI * 0.25;
+    this.camFollowReady = false;
     this.health = 100;
     this.sledLooted = false;
     this.bear = { x: 34, z: 33.5, yaw: 0, hp: 220, alive: true, attackCd: 0 };
@@ -617,6 +646,7 @@ export class Game {
     this.cabinYaw = s.cabinYaw ?? 0.4;
     this.playerX = s.playerX;
     this.playerZ = s.playerZ;
+    this.camFollowReady = false;
     this.sledLooted = s.sledLooted;
     this.bear.alive = !s.bearDead;
     this.bear.hp = s.bearDead ? 0 : 220;
@@ -636,6 +666,7 @@ export class Game {
     this.rebuildCabin();
     this.spawnDeer();
     this.nextId = 5000;
+    this.resolvePlayerCollision();
   }
 
   private snapshot(): SaveData {
@@ -1070,6 +1101,7 @@ export class Game {
       this.addProp({ id: this.id(), kind: "rack", x, z, yaw, hp: 16 });
       this.toastMsg("Pelt rack raised.");
     }
+    this.resolvePlayerCollision();
   }
 
   private addWall(w: WallState): void {
@@ -1577,8 +1609,21 @@ export class Game {
     let nz = this.playerZ + this.velZ * dt;
     nx = clamp(nx, -MAP, MAP);
     nz = clamp(nz, -MAP, MAP);
-    if (!this.blocked(nx, this.playerZ)) this.playerX = nx;
-    if (!this.blocked(this.playerX, nz)) this.playerZ = nz;
+    this.playerX = nx;
+    this.playerZ = nz;
+    this.resolvePlayerCollision();
+    const corrX = this.playerX - nx;
+    const corrZ = this.playerZ - nz;
+    const corr = Math.hypot(corrX, corrZ);
+    if (corr > 1e-5) {
+      const nxn = corrX / corr;
+      const nzn = corrZ / corr;
+      const vn = this.velX * nxn + this.velZ * nzn;
+      if (vn < 0) {
+        this.velX -= vn * nxn;
+        this.velZ -= vn * nzn;
+      }
+    }
     if (Math.hypot(world.x, world.z) > 0.1 && !s.hasAim && !s.pointerDown) {
       this.playerYaw = approachAngle(this.playerYaw, Math.atan2(world.x, world.z), 14 * dt);
     }
@@ -1598,43 +1643,79 @@ export class Game {
     this.playerVis.axe.rotation.x = this.swingT > 0 ? -1.2 * (this.swingT / 0.28) : 0;
   }
 
-  private blocked(x: number, z: number): boolean {
-    if (this.cabinLevel > 0 && this.hitsCabin(x, z)) return true;
-    for (const t of this.trees) {
-      if (!t.felled && dist(x, z, t.x, t.z) < 0.85 * t.scale) return true;
+  private resolvePlayerCollision(): void {
+    for (let i = 0; i < COLLIDE_ITERS; i++) {
+      this.pushOutCabin();
+      for (const t of this.trees) {
+        if (!t.felled) this.pushOutCircle(t.x, t.z, 0.85 * t.scale);
+      }
+      for (const r of this.rocks) this.pushOutCircle(r.x, r.z, r.r);
+      for (const w of this.walls) {
+        if (w.hp > 0) this.pushOutSegment(w.x, w.z, w.yaw, 1.15, 0.42);
+      }
+      for (const p of this.props) {
+        if (p.kind === "gate") this.pushOutSegment(p.x, p.z, p.yaw, 0.95, 0.4);
+        else this.pushOutCircle(p.x, p.z, 0.8);
+      }
     }
-    for (const r of this.rocks) {
-      if (dist(x, z, r.x, r.z) < r.r) return true;
-    }
-    for (const w of this.walls) {
-      if (w.hp > 0 && this.distToSegment(x, z, w.x, w.z, w.yaw, 1.15) < 0.42) return true;
-    }
-    for (const p of this.props) {
-      if (p.kind === "gate") {
-        if (this.distToSegment(x, z, p.x, p.z, p.yaw, 0.95) < 0.4) return true;
-      } else if (dist(x, z, p.x, p.z) < 0.8) return true;
-    }
-    return false;
+    this.playerX = clamp(this.playerX, -MAP, MAP);
+    this.playerZ = clamp(this.playerZ, -MAP, MAP);
   }
 
-  private hitsCabin(x: number, z: number): boolean {
-    const dx = x - this.cabinX;
-    const dz = z - this.cabinZ;
-    const c = Math.cos(this.cabinYaw);
-    const s = Math.sin(this.cabinYaw);
-    const lx = dx * c - dz * s;
-    const lz = dx * s + dz * c;
-    const depth = this.cabinLevel > 1 ? 2.35 : 1.9;
-    return Math.abs(lx) < 2.2 && Math.abs(lz) < depth;
+  private pushOutCircle(ox: number, oz: number, radius: number): void {
+    let dx = this.playerX - ox;
+    let dz = this.playerZ - oz;
+    let d = Math.hypot(dx, dz);
+    if (d >= radius) return;
+    if (d < 1e-5) {
+      dx = 1;
+      dz = 0;
+      d = 1;
+    }
+    const scale = radius / d;
+    this.playerX = ox + dx * scale;
+    this.playerZ = oz + dz * scale;
   }
 
-  private distToSegment(x: number, z: number, ox: number, oz: number, yaw: number, half: number): number {
+  private pushOutSegment(ox: number, oz: number, yaw: number, half: number, radius: number): void {
     const ax = Math.cos(yaw);
     const az = -Math.sin(yaw);
-    const dx = x - ox;
-    const dz = z - oz;
+    const dx = this.playerX - ox;
+    const dz = this.playerZ - oz;
     const t = clamp(dx * ax + dz * az, -half, half);
-    return dist(x, z, ox + ax * t, oz + az * t);
+    this.pushOutCircle(ox + ax * t, oz + az * t, radius);
+  }
+
+  private pushOutCabin(): void {
+    if (this.cabinLevel <= 0) return;
+    const radius = PLAYER_RADIUS;
+    const hx = 2.2;
+    const hz = this.cabinLevel > 1 ? 2.35 : 1.9;
+    const dx = this.playerX - this.cabinX;
+    const dz = this.playerZ - this.cabinZ;
+    const c = Math.cos(this.cabinYaw);
+    const s = Math.sin(this.cabinYaw);
+    let lx = dx * c - dz * s;
+    let lz = dx * s + dz * c;
+    const inside = Math.abs(lx) <= hx && Math.abs(lz) <= hz;
+    if (inside) {
+      const penX = hx - Math.abs(lx);
+      const penZ = hz - Math.abs(lz);
+      if (penX < penZ) lx = (lx >= 0 ? 1 : -1) * (hx + radius);
+      else lz = (lz >= 0 ? 1 : -1) * (hz + radius);
+    } else {
+      const cx = clamp(lx, -hx, hx);
+      const cz = clamp(lz, -hz, hz);
+      const ox = lx - cx;
+      const oz = lz - cz;
+      const d = Math.hypot(ox, oz);
+      if (d >= radius || d < 1e-5) return;
+      const push = (radius - d) / d;
+      lx += ox * push;
+      lz += oz * push;
+    }
+    this.playerX = this.cabinX + lx * c + lz * s;
+    this.playerZ = this.cabinZ - lx * s + lz * c;
   }
 
   private updateDeer(dt: number): void {
@@ -2007,9 +2088,17 @@ export class Game {
     }
     const distCam = portrait ? 24.8 : landscapePhone ? 27.6 : 22.4;
     const height = portrait ? 18.2 : landscapePhone ? 18.4 : 16.3;
-    this.camTarget.set(this.playerX, 0, this.playerZ);
-    const desired = new THREE.Vector3(this.playerX + distCam * 0.7, height, this.playerZ + distCam * 0.7);
-    this.camera.position.lerp(desired, 1 - Math.exp(-4 * dt));
+    const follow = 1 - Math.exp(-10 * dt);
+    if (!this.camFollowReady) {
+      this.camTarget.set(this.playerX, 0, this.playerZ);
+      this.camFollowReady = true;
+    } else {
+      this.camTarget.x += (this.playerX - this.camTarget.x) * follow;
+      this.camTarget.z += (this.playerZ - this.camTarget.z) * follow;
+      this.camTarget.y = 0;
+    }
+    const ox = distCam * 0.7;
+    this.camera.position.set(this.camTarget.x + ox, height, this.camTarget.z + ox);
     if (this.shake > 0) {
       this.camera.position.x += (Math.random() - 0.5) * this.shake;
       this.camera.position.y += (Math.random() - 0.5) * this.shake;
