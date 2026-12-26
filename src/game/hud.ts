@@ -38,6 +38,10 @@ export class Hud {
   onAttackHold: (held: boolean) => void = () => {};
   onCraft: (id: string) => void = () => {};
   onBuild: (id: string) => void = () => {};
+  onCloseDrawers: () => void = () => {};
+  onRotatePlace: (dir: number) => void = () => {};
+  onConfirmPlace: () => void = () => {};
+  onCancelPlace: () => void = () => {};
   onPortraitDismiss: () => void = () => {};
   onFullscreen: () => void = () => {};
   stick!: HTMLElement;
@@ -103,12 +107,18 @@ export class Hud {
     (this.root.querySelector("#btnCamp") as HTMLElement).classList.toggle("hot", true);
     (this.root.querySelector("#btnChop") as HTMLElement).classList.toggle("hot", s.chopReady);
     (this.root.querySelector("#btnBuild") as HTMLElement).classList.toggle("hot", s.buildOpen || !!s.placeMode);
+    (this.root.querySelector("#btnCraft") as HTMLElement).classList.toggle("hot", s.craftOpen);
     (this.root.querySelector("#btnAttack") as HTMLElement).classList.toggle("hot", s.tool === "bow");
 
-    const craft = this.root.querySelector("#craft") as HTMLElement;
-    craft.classList.toggle("open", s.craftOpen && s.screen === "play");
-    const build = this.root.querySelector("#build") as HTMLElement;
-    build.classList.toggle("open", s.buildOpen && s.screen === "play");
+    const craftOpen = s.craftOpen && s.screen === "play";
+    const buildOpen = s.buildOpen && s.screen === "play";
+    const placing = s.placing && s.screen === "play";
+    (this.root.querySelector("#craft") as HTMLElement).classList.toggle("open", craftOpen);
+    (this.root.querySelector("#build") as HTMLElement).classList.toggle("open", buildOpen);
+    (this.root.querySelector("#drawerBackdrop") as HTMLElement).classList.toggle("show", craftOpen || buildOpen);
+    (this.root.querySelector("#placeBar") as HTMLElement).classList.toggle("show", placing);
+    this.root.classList.toggle("drawer-open", craftOpen || buildOpen);
+    this.root.classList.toggle("placing", placing);
 
     const prompt = this.root.querySelector("#prompt") as HTMLElement;
     prompt.textContent = s.prompt;
@@ -121,7 +131,7 @@ export class Hud {
     (this.root.querySelector("#mute") as HTMLElement).textContent = s.muted ? "🔇" : "🔊";
     const touchUi = s.usingTouch || s.touchUi;
     this.root.classList.toggle("touch-ui", touchUi);
-    this.stick.classList.toggle("show", touchUi && s.screen === "play");
+    this.stick.classList.toggle("show", touchUi && s.screen === "play" && !craftOpen && !buildOpen);
 
     const playHud = s.screen === "play";
     (this.root.querySelector("#playHud") as HTMLElement).style.display = playHud ? "block" : "none";
@@ -146,6 +156,7 @@ export class Hud {
     this.bindTap("#btnContinue", () => this.onContinue());
     this.bindTap("#btnControls", () => this.onControls());
     this.bindTap("#btnBack", () => this.onBack());
+    this.bindTap("#btnControlsClose", () => this.onBack());
     this.bindTap("#btnResume", () => this.onBack());
     this.bindTap("#btnRestart", () => this.onRestart());
     this.bindTap("#btnOverRestart", () => this.onRestart());
@@ -156,6 +167,12 @@ export class Hud {
     this.bindTap("#btnSwap", () => this.onTap("fifth"));
     this.bindTap("#btnPortrait", () => this.onPortraitDismiss());
     this.bindTap("#btnFullscreen", () => this.onFullscreen());
+    this.bindTap("#craftClose", () => this.onCloseDrawers());
+    this.bindTap("#buildClose", () => this.onCloseDrawers());
+    this.bindTap("#drawerBackdrop", () => this.onCloseDrawers());
+    this.bindTap("#btnPlaceRotate", () => this.onRotatePlace(1));
+    this.bindTap("#btnPlaceConfirm", () => this.onConfirmPlace());
+    this.bindTap("#btnPlaceCancel", () => this.onCancelPlace());
     this.bindHold("#btnChop", () => {
       this.onTap("chop");
       this.onChopHold(true);
@@ -165,19 +182,45 @@ export class Hud {
       this.onAttackHold(true);
     }, () => this.onAttackHold(false));
     this.root.querySelectorAll<HTMLButtonElement>("[data-craft]").forEach((btn) => {
-      btn.addEventListener("click", () => this.onCraft(btn.dataset.craft!));
+      this.bindChoice(btn, () => this.onCraft(btn.dataset.craft!));
     });
     this.root.querySelectorAll<HTMLButtonElement>("[data-build]").forEach((btn) => {
-      btn.addEventListener("click", () => this.onBuild(btn.dataset.build!));
+      this.bindChoice(btn, () => this.onBuild(btn.dataset.build!));
     });
   }
 
   private bindTap(sel: string, fn: () => void): void {
     const el = this.root.querySelector(sel) as HTMLElement;
+    this.bindTapEl(el, fn);
+  }
+
+  private bindTapEl(el: HTMLElement, fn: () => void): void {
     el.addEventListener("pointerdown", (e) => {
       e.preventDefault();
       e.stopPropagation();
       fn();
+    });
+  }
+
+  private bindChoice(el: HTMLElement, fn: () => void): void {
+    let sx = 0;
+    let sy = 0;
+    let armed = false;
+    el.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      sx = e.clientX;
+      sy = e.clientY;
+      armed = true;
+    });
+    el.addEventListener("pointerup", (e) => {
+      e.stopPropagation();
+      if (!armed) return;
+      armed = false;
+      if (Math.hypot(e.clientX - sx, e.clientY - sy) > 12) return;
+      fn();
+    });
+    el.addEventListener("pointercancel", () => {
+      armed = false;
     });
   }
 
@@ -230,6 +273,7 @@ export class Hud {
             <button class="mute-btn" id="mute">🔊</button>
           </div>
         </div>
+        <div class="drawer-backdrop" id="drawerBackdrop"></div>
         <div class="action-cluster" id="actions">
           <div class="action-secondary">
             <button class="act compact" id="btnCraft"><div class="circle">${ICONS.craft}</div><div class="name">Craft</div><div class="bind">1 / Y</div></button>
@@ -244,24 +288,41 @@ export class Hud {
         </div>
         <div class="stick idle" id="stick"><div class="knob" id="knob"></div></div>
         <div class="craft-panel" id="craft">
-          <button class="craft-item" data-craft="cloak"><div class="ico">🧥</div><div><div class="nm">Fur Cloak</div><div class="cost">3 Pelts · halves cold drain</div></div></button>
-          <button class="craft-item" data-craft="bow"><div class="ico">🏹</div><div><div class="nm">Recurve Bow</div><div class="cost">3 Wood + 2 Pelts</div></div></button>
-          <button class="craft-item" data-craft="torch"><div class="ico">🔥</div><div><div class="nm">Torch</div><div class="cost">1 Wood · portable warmth</div></div></button>
-          <button class="craft-item" data-craft="axe"><div class="ico">🪓</div><div><div class="nm">Reinforced Axe</div><div class="cost">3 Wood + 1 Iron</div></div></button>
-          <button class="craft-item" data-craft="cook"><div class="ico">🍖</div><div><div class="nm">Cook Venison</div><div class="cost">1 Raw Meat · near fire</div></div></button>
-          <button class="craft-item" data-craft="eat"><div class="ico">🍽</div><div><div class="nm">Eat Cooked Meat</div><div class="cost">Heal + hunger</div></div></button>
+          <div class="drawer-head">
+            <div class="drawer-title">Craft</div>
+            <button class="drawer-close" id="craftClose" type="button">× Close</button>
+          </div>
+          <div class="drawer-body">
+            <button class="craft-item" data-craft="cloak"><div class="ico">🧥</div><div><div class="nm">Fur Cloak</div><div class="cost">3 Pelts · halves cold drain</div></div></button>
+            <button class="craft-item" data-craft="bow"><div class="ico">🏹</div><div><div class="nm">Recurve Bow</div><div class="cost">3 Wood + 2 Pelts</div></div></button>
+            <button class="craft-item" data-craft="torch"><div class="ico">🔥</div><div><div class="nm">Torch</div><div class="cost">1 Wood · portable warmth</div></div></button>
+            <button class="craft-item" data-craft="axe"><div class="ico">🪓</div><div><div class="nm">Reinforced Axe</div><div class="cost">3 Wood + 1 Iron</div></div></button>
+            <button class="craft-item" data-craft="cook"><div class="ico">🍖</div><div><div class="nm">Cook Venison</div><div class="cost">1 Raw Meat · near fire</div></div></button>
+            <button class="craft-item" data-craft="eat"><div class="ico">🍽</div><div><div class="nm">Eat Cooked Meat</div><div class="cost">Heal + hunger</div></div></button>
+          </div>
         </div>
         <div class="craft-panel" id="build">
-          <button class="craft-item" data-build="floor"><div class="ico">🟫</div><div><div class="nm">Wood Flooring</div><div class="cost">2 Wood · tap to lay planks</div></div></button>
-          <button class="craft-item" data-build="cabin"><div class="ico">🏠</div><div><div class="nm">Log Cabin</div><div class="cost">10 Wood + 2 Stone</div></div></button>
-          <button class="craft-item" data-build="upgrade"><div class="ico">🛠</div><div><div class="nm">Upgrade Cabin</div><div class="cost">8 Wood + 3 Pelts</div></div></button>
-          <button class="craft-item" data-build="wall"><div class="ico">🪵</div><div><div class="nm">Palisade Wall</div><div class="cost">3 Wood</div></div></button>
-          <button class="craft-item" data-build="gate"><div class="ico">🚪</div><div><div class="nm">Gate / Barricade</div><div class="cost">4 Wood</div></div></button>
-          <button class="craft-item" data-build="fire"><div class="ico">🔥</div><div><div class="nm">Campfire Upgrade</div><div class="cost">4 Wood + 2 Stone</div></div></button>
-          <button class="craft-item" data-build="lantern"><div class="ico">🏮</div><div><div class="nm">Lantern Post</div><div class="cost">2 Wood + 1 Pelt</div></div></button>
-          <button class="craft-item" data-build="workbench"><div class="ico">🪚</div><div><div class="nm">Workbench</div><div class="cost">4 Wood</div></div></button>
-          <button class="craft-item" data-build="rack"><div class="ico">🧥</div><div><div class="nm">Pelt Rack</div><div class="cost">3 Wood + 1 Pelt</div></div></button>
-          <button class="craft-item" data-build="trap"><div class="ico">🪤</div><div><div class="nm">Bear Trap</div><div class="cost">2 Wood + 1 Pelt</div></div></button>
+          <div class="drawer-head">
+            <div class="drawer-title">Build</div>
+            <button class="drawer-close" id="buildClose" type="button">× Close</button>
+          </div>
+          <div class="drawer-body">
+            <button class="craft-item" data-build="floor"><div class="ico">🟫</div><div><div class="nm">Wood Flooring</div><div class="cost">2 Wood · tap to lay planks</div></div></button>
+            <button class="craft-item" data-build="cabin"><div class="ico">🏠</div><div><div class="nm">Log Cabin</div><div class="cost">10 Wood + 2 Stone</div></div></button>
+            <button class="craft-item" data-build="upgrade"><div class="ico">🛠</div><div><div class="nm">Upgrade Cabin</div><div class="cost">8 Wood + 3 Pelts</div></div></button>
+            <button class="craft-item" data-build="wall"><div class="ico">🪵</div><div><div class="nm">Palisade Wall</div><div class="cost">3 Wood</div></div></button>
+            <button class="craft-item" data-build="gate"><div class="ico">🚪</div><div><div class="nm">Gate / Barricade</div><div class="cost">4 Wood</div></div></button>
+            <button class="craft-item" data-build="fire"><div class="ico">🔥</div><div><div class="nm">Campfire Upgrade</div><div class="cost">4 Wood + 2 Stone</div></div></button>
+            <button class="craft-item" data-build="lantern"><div class="ico">🏮</div><div><div class="nm">Lantern Post</div><div class="cost">2 Wood + 1 Pelt</div></div></button>
+            <button class="craft-item" data-build="workbench"><div class="ico">🪚</div><div><div class="nm">Workbench</div><div class="cost">4 Wood</div></div></button>
+            <button class="craft-item" data-build="rack"><div class="ico">🧥</div><div><div class="nm">Pelt Rack</div><div class="cost">3 Wood + 1 Pelt</div></div></button>
+            <button class="craft-item" data-build="trap"><div class="ico">🪤</div><div><div class="nm">Bear Trap</div><div class="cost">2 Wood + 1 Pelt</div></div></button>
+          </div>
+        </div>
+        <div class="place-bar" id="placeBar">
+          <button class="place-btn" id="btnPlaceCancel" type="button">Cancel</button>
+          <button class="place-btn rotate" id="btnPlaceRotate" type="button">↻ Rotate</button>
+          <button class="place-btn confirm" id="btnPlaceConfirm" type="button">Place</button>
         </div>
         <div class="prompt" id="prompt"></div>
         <div class="toast" id="toast"></div>
@@ -280,12 +341,15 @@ export class Hud {
         </div>
       </div>
       <div class="overlay" id="ov-controls">
-        <div class="card">
-          <h1 style="font-size:28px;letter-spacing:.08em">CONTROLS</h1>
+        <div class="card controls-card">
+          <div class="drawer-head overlay-head">
+            <h1 style="font-size:28px;letter-spacing:.08em">CONTROLS</h1>
+            <button class="drawer-close" id="btnControlsClose" type="button">× Close</button>
+          </div>
           <div class="controls-list">
-            <p><b>Phone</b> — rotate to landscape. Left thumb steers with a floating stick. Right thumb holds Chop or Attack, and taps Swap, Stoke, Build, and Craft. Traps live in the Build menu.</p>
-            <p><b>PC</b> — WASD move, mouse aim, Q or 6 to chop, click or Space to shoot / strike, E or F to stoke, cook, loot, and repair. 1 Craft, 2 Build, 4 Traps, 5 Swap/Rest.</p>
-            <p><b>Steam Deck</b> — left stick move, right stick aim, A/X interact, RT/B attack, LT chop nearby pines, LB/RB cycle tools, Y crafting.</p>
+            <p><b>Phone</b> — rotate to landscape. Left thumb steers with a floating stick. Right thumb holds Chop or Attack, and taps Swap, Stoke, Build, and Craft. Traps live in the Build menu. While placing, tap Rotate to spin a structure, then tap the snow or Place.</p>
+            <p><b>PC</b> — WASD move, mouse aim, Q or 6 to chop, click or Space to shoot / strike, E or F to stoke, cook, loot, and repair. 1 Craft, 2 Build, 4 Traps, 5 Swap/Rest. In Build placement, R, right-click, or the mouse wheel rotates. Esc closes menus.</p>
+            <p><b>Steam Deck</b> — left stick move, right stick aim, A/X interact, RT/B attack, LT chop nearby pines, LB/RB cycle tools, Y crafting. While placing, LB/RB rotate the ghost.</p>
           </div>
           <div class="row"><button class="primary" id="btnBack">Back</button></div>
         </div>

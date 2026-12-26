@@ -63,12 +63,14 @@ export interface TrapState {
   z: number;
   armed: boolean;
   snapT: number;
+  yaw?: number;
 }
 
 export interface LanternState {
   id: number;
   x: number;
   z: number;
+  yaw?: number;
 }
 
 export interface Pickup {
@@ -83,6 +85,7 @@ export interface FloorState {
   id: number;
   x: number;
   z: number;
+  yaw?: number;
 }
 
 export interface PropState {
@@ -116,6 +119,7 @@ export interface SaveData {
   cabinLevel: number;
   cabinX: number;
   cabinZ: number;
+  cabinYaw?: number;
   playerX: number;
   playerZ: number;
   trees: TreeState[];
@@ -157,6 +161,7 @@ export interface HudSnapshot {
   placeMode: PlaceMode;
   craftOpen: boolean;
   buildOpen: boolean;
+  placing: boolean;
   hasCloak: boolean;
   hasRecurve: boolean;
   hasReinforcedAxe: boolean;
