@@ -39,6 +39,7 @@ export interface InputState {
   usingTouch: boolean;
   usingGamepad: boolean;
   pausePressed: boolean;
+  rotateDelta: number;
 }
 
 const empty = (): InputState => ({
@@ -72,6 +73,7 @@ const empty = (): InputState => ({
   usingTouch: false,
   usingGamepad: false,
   pausePressed: false,
+  rotateDelta: 0,
 });
 
 const STICK_RADIUS = 54;
@@ -96,6 +98,8 @@ export class Input {
   private attackHeld = false;
   private gameplayActive = false;
   private placeMode = false;
+  private queuedRotate = 0;
+  private escapeHeld = false;
   mouseWorldAim = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -109,6 +113,7 @@ export class Input {
     canvas.addEventListener("lostpointercapture", this.onLostCapture);
     window.addEventListener("blur", this.onBlur);
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    canvas.addEventListener("wheel", this.onWheel, { passive: false });
   }
 
   bindStick(stick: HTMLElement, knob: HTMLElement): void {
@@ -144,11 +149,13 @@ export class Input {
     window.removeEventListener("pointerup", this.onPointerUp);
     window.removeEventListener("pointercancel", this.onPointerUp);
     window.removeEventListener("blur", this.onBlur);
+    this.canvas.removeEventListener("wheel", this.onWheel);
   }
 
   beginFrame(): void {
     this.prev = { ...this.state };
     this.state.cycleTool = 0;
+    this.state.rotateDelta = 0;
   }
 
   endFrame(): void {
@@ -200,7 +207,7 @@ export class Input {
     this.state.craft = k.has("Digit1") || k.has("KeyC");
     this.state.build = k.has("Digit2") || k.has("KeyB");
     this.state.traps = k.has("Digit4") || k.has("KeyT");
-    this.state.fifth = k.has("Digit5") || k.has("KeyR");
+    this.state.fifth = k.has("Digit5") || (!this.placeMode && k.has("KeyR"));
     this.state.chop = k.has("KeyQ") || k.has("Digit6") || this.chopHeld;
     this.state.craftPressed =
       (this.state.craft && !this.prev.craft) || tapped.has("Digit1") || tapped.has("KeyC") || queued.has("craft");
@@ -209,13 +216,21 @@ export class Input {
     this.state.trapsPressed =
       (this.state.traps && !this.prev.traps) || tapped.has("Digit4") || tapped.has("KeyT") || queued.has("traps");
     this.state.fifthPressed =
-      (this.state.fifth && !this.prev.fifth) || tapped.has("Digit5") || tapped.has("KeyR") || queued.has("fifth");
+      (this.state.fifth && !this.prev.fifth) || tapped.has("Digit5") || (!this.placeMode && tapped.has("KeyR")) || queued.has("fifth");
+    if (this.placeMode && tapped.has("KeyR")) this.state.rotateDelta += 1;
+    if (this.placeMode && this.queuedRotate) {
+      this.state.rotateDelta += this.queuedRotate;
+      this.queuedRotate = 0;
+    } else if (!this.placeMode) {
+      this.queuedRotate = 0;
+    }
     this.state.chopPressed =
       (this.state.chop && !this.prev.chop) || tapped.has("KeyQ") || tapped.has("Digit6") || queued.has("chop");
+    const escape = k.has("Escape") || k.has("KeyP");
+    this.state.pausePressed = tapped.has("Escape") || tapped.has("KeyP") || (escape && !this.escapeHeld);
+    this.escapeHeld = escape;
     this.tapped.clear();
     this.queuedTaps.clear();
-    this.state.pausePressed = (k.has("Escape") || k.has("KeyP")) && !this.prev.pausePressed;
-    this.prev.pausePressed = k.has("Escape") || k.has("KeyP");
 
     this.pollGamepad();
   }
@@ -262,16 +277,23 @@ export class Input {
       this.state.interact = true;
       if (!this.prev.interact) this.state.interactPressed = true;
     }
-    if ((btn(3) || btn(4)) && !this.prev.craft) this.state.craftPressed = true;
-    if (btn(5) && !this.prev.build) this.state.buildPressed = true;
+    if (this.placeMode) {
+      if (btn(4) && !this.prev.cycleTool) this.state.rotateDelta -= 1;
+      if (btn(5) && !this.prev.traps) this.state.rotateDelta += 1;
+      this.prev.cycleTool = btn(4) ? 1 : 0;
+      this.prev.traps = btn(5);
+    } else {
+      if ((btn(3) || btn(4)) && !this.prev.craft) this.state.craftPressed = true;
+      if (btn(5) && !this.prev.build) this.state.buildPressed = true;
+    }
     const chop = btn(6);
     if (chop) this.state.chop = true;
     if (chop && !this.prev.chop) this.state.chopPressed = true;
     if (btn(9)) this.state.pausePressed = true;
     if (rt || interact || btn(3) || btn(4) || btn(5) || chop || Math.hypot(lx, ly) > 0.18) this.state.usingGamepad = true;
-    this.prev.craft = btn(3) || btn(4);
-    this.prev.build = btn(5);
-    this.prev.traps = btn(2);
+    this.prev.craft = this.placeMode ? false : btn(3) || btn(4);
+    this.prev.build = this.placeMode ? false : btn(5);
+    if (!this.placeMode) this.prev.traps = btn(2);
     this.prev.chop = chop;
   }
 
@@ -307,12 +329,24 @@ export class Input {
     }
 
     if (e.pointerType === "mouse") {
+      if (e.button === 2 && this.placeMode) {
+        this.queuedRotate += 1;
+        this.state.touchPointer = false;
+        this.mouseWorldAim = true;
+        return;
+      }
       this.mouseHeld = e.button === 0;
       this.state.pointerDown = this.mouseHeld;
       this.state.pointerPressed = this.mouseHeld;
       this.state.touchPointer = false;
       this.mouseWorldAim = true;
     }
+  }
+
+  private onWheel = (e: WheelEvent): void => {
+    if (!this.placeMode) return;
+    e.preventDefault();
+    this.queuedRotate += e.deltaY > 0 ? 1 : -1;
   };
 
   private onPointerMove = (e: PointerEvent): void => {

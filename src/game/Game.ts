@@ -73,6 +73,12 @@ export class Game {
   private cabinGroup: THREE.Group | null = null;
   private cabinX = -5.6;
   private cabinZ = -4.8;
+  private cabinYaw = 0.4;
+  private placeYaw = 0;
+  private ghost: THREE.Group | null = null;
+  private ghostMode: PlaceMode = null;
+  private ghostX = 0;
+  private ghostZ = 0;
   private highlight: THREE.Mesh;
   private chips: { mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number }[] = [];
   private falling: { mesh: THREE.Group; t: number; tree: TreeState }[] = [];
@@ -239,6 +245,10 @@ export class Game {
     this.hud.onAttackHold = (held) => this.input.setAttackHeld(held);
     this.hud.onCraft = (id) => this.craft(id);
     this.hud.onBuild = (id) => this.chooseBuild(id);
+    this.hud.onCloseDrawers = () => this.closeDrawers();
+    this.hud.onRotatePlace = (dir) => this.rotatePlace(dir);
+    this.hud.onConfirmPlace = () => this.confirmPlace();
+    this.hud.onCancelPlace = () => this.cancelPlace();
     this.hud.onPortraitDismiss = () => {
       this.portraitDismissed = true;
       this.syncRotateOverlay();
@@ -527,6 +537,9 @@ export class Game {
     this.cabinLevel = 0;
     this.cabinX = -5.6;
     this.cabinZ = -4.8;
+    this.cabinYaw = 0.4;
+    this.placeYaw = 0;
+    this.clearGhost();
     this.tool = "axe";
     this.placeMode = null;
     this.craftOpen = false;
@@ -601,6 +614,7 @@ export class Game {
     this.cabinLevel = s.cabinLevel;
     this.cabinX = s.cabinX ?? -5.6;
     this.cabinZ = s.cabinZ ?? -4.8;
+    this.cabinYaw = s.cabinYaw ?? 0.4;
     this.playerX = s.playerX;
     this.playerZ = s.playerZ;
     this.sledLooted = s.sledLooted;
@@ -647,6 +661,7 @@ export class Game {
       cabinLevel: this.cabinLevel,
       cabinX: this.cabinX,
       cabinZ: this.cabinZ,
+      cabinYaw: this.cabinYaw,
       playerX: this.playerX,
       playerZ: this.playerZ,
       trees: this.trees,
@@ -670,8 +685,103 @@ export class Game {
     if (this.cabinLevel <= 0) return;
     this.cabinGroup = makeCabin(this.cabinLevel);
     this.cabinGroup.position.set(this.cabinX, 0, this.cabinZ);
-    this.cabinGroup.rotation.y = 0.4;
+    this.cabinGroup.rotation.y = this.cabinYaw;
     this.scene.add(this.cabinGroup);
+  }
+
+  private closeDrawers(): void {
+    this.craftOpen = false;
+    this.buildOpen = false;
+  }
+
+  private cancelPlace(): void {
+    this.placeMode = null;
+    this.clearGhost();
+    this.toastMsg("Placement cancelled.");
+  }
+
+  private confirmPlace(): void {
+    if (!this.placeMode) return;
+    this.updateAim();
+    this.updateGhost();
+    this.tryPlace(this.ghostX, this.ghostZ);
+  }
+
+  private rotatePlace(dir: number): void {
+    if (!this.placeMode || !dir) return;
+    const step = Math.PI / 2;
+    this.placeYaw = (this.placeYaw + Math.sign(dir) * step + Math.PI * 2) % (Math.PI * 2);
+    this.audio.click();
+    this.updateGhost();
+  }
+
+  private clearGhost(): void {
+    if (this.ghost) this.scene.remove(this.ghost);
+    this.ghost = null;
+    this.ghostMode = null;
+  }
+
+  private makePlaceGhost(mode: PlaceMode): THREE.Group | null {
+    if (!mode) return null;
+    let group: THREE.Group;
+    if (mode === "wall") group = makePalisade(true);
+    else if (mode === "trap") group = makeTrap(true);
+    else if (mode === "lantern") group = makeLantern().group;
+    else if (mode === "floor") group = makeFloorTile();
+    else if (mode === "cabin") group = makeCabin(1);
+    else if (mode === "gate") group = makeGate();
+    else if (mode === "workbench") group = makeWorkbench();
+    else group = makeDryingRack();
+    group.traverse((obj) => {
+      const light = obj as THREE.Light;
+      if (light.isLight) light.visible = false;
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.material = new THREE.MeshStandardMaterial({
+        color: 0x9fd4ff,
+        transparent: true,
+        opacity: 0.62,
+        depthWrite: false,
+        roughness: 0.55,
+        metalness: 0.04,
+        emissive: 0x3a88c8,
+        emissiveIntensity: 0.55,
+        flatShading: true,
+      });
+    });
+    return group;
+  }
+
+  private updateGhost(): void {
+    if (!this.placeMode) {
+      this.clearGhost();
+      return;
+    }
+    if (this.ghostMode !== this.placeMode || !this.ghost) {
+      this.clearGhost();
+      this.ghost = this.makePlaceGhost(this.placeMode);
+      this.ghostMode = this.placeMode;
+      if (this.ghost) this.scene.add(this.ghost);
+    }
+    if (!this.ghost) return;
+    let x = this.aimPoint.x;
+    let z = this.aimPoint.z;
+    const pointerIdle = Math.hypot(this.input.state.pointerX, this.input.state.pointerY) < 2;
+    if (pointerIdle) {
+      x = this.playerX + Math.sin(this.playerYaw) * 3.2;
+      z = this.playerZ + Math.cos(this.playerYaw) * 3.2;
+    }
+    if (this.placeMode === "floor") {
+      x = Math.round(x / 2.05) * 2.05;
+      z = Math.round(z / 2.05) * 2.05;
+    }
+    this.ghostX = x;
+    this.ghostZ = z;
+    this.ghost.position.set(x, 0, z);
+    this.ghost.rotation.y = this.placeYaw;
+    this.ghost.visible = Math.hypot(x, z) <= MAP - 2;
   }
 
   private onHudAction(name: "craft" | "build" | "campfire" | "traps" | "fifth" | "chop"): void {
@@ -681,15 +791,23 @@ export class Game {
     if (name === "craft") {
       this.craftOpen = !this.craftOpen;
       this.buildOpen = false;
+      this.placeMode = null;
+      this.clearGhost();
     }
     if (name === "build") {
       this.buildOpen = !this.buildOpen;
       this.craftOpen = false;
-      if (!this.buildOpen) this.placeMode = null;
+      if (!this.buildOpen) {
+        this.placeMode = null;
+        this.clearGhost();
+      }
     }
     if (name === "traps") {
       this.placeMode = this.placeMode === "trap" ? null : "trap";
       this.buildOpen = false;
+      this.craftOpen = false;
+      this.placeYaw = 0;
+      if (!this.placeMode) this.clearGhost();
       this.toastMsg(this.placeMode ? "Tap to set a wolf trap." : "Trap placing cancelled.");
     }
     if (name === "campfire") this.interact();
@@ -733,8 +851,10 @@ export class Game {
     const mode = modes[id];
     if (!mode) return;
     this.placeMode = mode;
+    this.placeYaw = 0;
     this.buildOpen = false;
-    this.toastMsg("Tap the snow to place it.");
+    this.craftOpen = false;
+    this.toastMsg("Rotate, then tap the snow or Place.");
   }
 
   private fifthAction(): void {
@@ -776,10 +896,12 @@ export class Game {
       this.toastMsg("Fur cloak crafted. The cold bites less.");
     } else if (id === "trap") {
       this.placeMode = "trap";
+      this.placeYaw = 0;
       this.craftOpen = false;
       this.toastMsg("Tap the snow to set a wolf trap.");
     } else if (id === "wall") {
       this.placeMode = "wall";
+      this.placeYaw = 0;
       this.craftOpen = false;
       this.toastMsg("Tap to raise a reinforced palisade.");
     } else if (id === "bow") {
@@ -804,6 +926,7 @@ export class Game {
       this.toastMsg("Torch crafted.");
     } else if (id === "lantern") {
       this.placeMode = "lantern";
+      this.placeYaw = 0;
       this.craftOpen = false;
       this.toastMsg("Tap to place a lantern post.");
     } else if (id === "axe") {
@@ -840,7 +963,7 @@ export class Game {
 
   private interact(): void {
     if (this.placeMode) {
-      this.placeMode = null;
+      this.confirmPlace();
       return;
     }
     const dFire = dist(this.playerX, this.playerZ, 0, 0);
@@ -892,24 +1015,24 @@ export class Game {
   private tryPlace(x: number, z: number): void {
     if (!this.placeMode) return;
     if (Math.hypot(x, z) > MAP - 2) return;
-    const yaw = Math.atan2(this.playerX - x, this.playerZ - z);
+    const yaw = this.placeYaw;
     if (this.placeMode === "wall") {
       if (this.wood < 3) return this.toastMsg("Need 3 wood for a wall.");
       this.wood -= 3;
-      this.addWall({ id: this.id(), x, z, yaw: Math.atan2(x, z) + Math.PI / 2, hp: 28, maxHp: 28, reinforced: true });
+      this.addWall({ id: this.id(), x, z, yaw, hp: 28, maxHp: 28, reinforced: true });
       this.audio.chop();
       this.toastMsg("Palisade raised.");
     } else if (this.placeMode === "trap") {
       if (this.wood < 2 || this.pelts < 1) return this.toastMsg("Need 2 wood and 1 pelt.");
       this.wood -= 2;
       this.pelts -= 1;
-      this.addTrap({ id: this.id(), x, z, armed: true, snapT: 0 });
+      this.addTrap({ id: this.id(), x, z, armed: true, snapT: 0, yaw });
       this.toastMsg("Bear trap set.");
     } else if (this.placeMode === "lantern") {
       if (this.wood < 2 || this.pelts < 1) return this.toastMsg("Need 2 wood and 1 pelt.");
       this.wood -= 2;
       this.pelts -= 1;
-      this.addLantern({ id: this.id(), x, z });
+      this.addLantern({ id: this.id(), x, z, yaw });
       this.toastMsg("Lantern post lit.");
     } else if (this.placeMode === "floor") {
       if (this.wood < 2) return this.toastMsg("Need 2 wood for flooring.");
@@ -917,7 +1040,7 @@ export class Game {
       const gz = Math.round(z / 2.05) * 2.05;
       if (this.floors.some((f) => dist(f.x, f.z, gx, gz) < 0.4)) return this.toastMsg("Flooring already laid there.");
       this.wood -= 2;
-      this.addFloor({ id: this.id(), x: gx, z: gz });
+      this.addFloor({ id: this.id(), x: gx, z: gz, yaw });
       this.toastMsg("Wood flooring laid.");
     } else if (this.placeMode === "cabin") {
       if (this.cabinLevel > 0) return this.toastMsg("The cabin is already built.");
@@ -926,6 +1049,7 @@ export class Game {
       this.stone -= 2;
       this.cabinX = x;
       this.cabinZ = z;
+      this.cabinYaw = yaw;
       this.cabinLevel = 1;
       this.rebuildCabin();
       this.toastMsg("Log cabin raised. Windows glow against the cold.");
@@ -961,6 +1085,7 @@ export class Game {
     this.traps.push(t);
     const mesh = makeTrap(t.armed);
     mesh.position.set(t.x, 0, t.z);
+    mesh.rotation.y = t.yaw ?? 0;
     this.scene.add(mesh);
     this.trapMeshes.set(t.id, mesh);
   }
@@ -969,6 +1094,7 @@ export class Game {
     this.lanterns.push(l);
     const vis = makeLantern();
     vis.group.position.set(l.x, 0, l.z);
+    vis.group.rotation.y = l.yaw ?? 0;
     this.scene.add(vis.group);
     this.lanternMeshes.set(l.id, vis);
   }
@@ -977,6 +1103,7 @@ export class Game {
     this.floors.push(f);
     const mesh = makeFloorTile();
     mesh.position.set(f.x, 0.02, f.z);
+    mesh.rotation.y = f.yaw ?? 0;
     this.scene.add(mesh);
     this.floorMeshes.set(f.id, mesh);
   }
@@ -1117,16 +1244,19 @@ export class Game {
     const now = performance.now();
     const dt = Math.min(0.05, (now - this.lastT) / 1000);
     this.lastT = now;
-    this.input.setGameplayActive(this.screen === "play");
+    const drawersOpen = this.craftOpen || this.buildOpen;
+    this.input.setGameplayActive(this.screen === "play" && !drawersOpen);
     this.input.setPlaceMode(!!this.placeMode);
     this.input.beginFrame();
     this.input.poll();
-    if (this.input.state.pausePressed && this.screen === "play") this.screen = "pause";
+    if (this.input.state.pausePressed) this.handleEscape();
     this.syncRotateOverlay();
 
     if (this.screen === "play") this.updatePlay(dt);
     else this.updateAmbient(dt);
 
+    this.updateGhost();
+    this.updateMusicMood();
     this.updateVisuals(dt);
     const showActors = this.screen === "play" || this.screen === "pause" || this.screen === "over";
     this.playerVis.group.visible = showActors;
@@ -1241,12 +1371,40 @@ export class Game {
     this.wolfMeshes.clear();
   }
 
+  private handleEscape(): void {
+    if (this.screen === "play") {
+      if (this.craftOpen || this.buildOpen) {
+        this.closeDrawers();
+        return;
+      }
+      if (this.placeMode) {
+        this.cancelPlace();
+        return;
+      }
+      this.screen = "pause";
+      return;
+    }
+    if (this.screen === "pause") {
+      this.screen = "play";
+      return;
+    }
+    if (this.screen === "controls") this.screen = "title";
+  }
+
+  private updateMusicMood(): void {
+    const { phase } = this.phaseInfo();
+    if (this.isBlizzard()) this.audio.setMood("blizzard");
+    else if (phase === "night" || phase === "dusk") this.audio.setMood("night");
+    else this.audio.setMood("day");
+  }
+
   private handleInput(dt: number): void {
     const s = this.input.state;
     if (s.craftPressed) this.onHudAction("craft");
     if (s.buildPressed) this.onHudAction("build");
     if (s.trapsPressed) this.onHudAction("traps");
-    if (s.fifthPressed) this.fifthAction();
+    if (this.placeMode && s.rotateDelta) this.rotatePlace(s.rotateDelta);
+    if (!this.placeMode && s.fifthPressed) this.fifthAction();
     if (s.chopPressed || s.chop || s.chopHeld) {
       this.chopHold += dt;
       if (s.chopPressed || this.chopHold > 0.38) {
@@ -1263,9 +1421,10 @@ export class Game {
     if (s.interactPressed) this.interact();
 
     this.updateAim();
+    this.updateGhost();
 
-    if (this.placeMode && (s.pointerPressed || s.interactPressed)) {
-      this.tryPlace(this.aimPoint.x, this.aimPoint.z);
+    if (this.placeMode && s.pointerPressed) {
+      this.tryPlace(this.placeMode === "floor" ? this.ghostX : this.aimPoint.x, this.placeMode === "floor" ? this.ghostZ : this.aimPoint.z);
     } else if (!this.placeMode) {
       const mouseAttack = !s.touchPointer && (s.pointerPressed || (s.pointerDown && this.attackCd <= 0));
       const heldAttack = (s.attackHeld || s.attack) && this.attackCd <= 0;
@@ -1440,7 +1599,7 @@ export class Game {
   }
 
   private blocked(x: number, z: number): boolean {
-    if (this.cabinLevel > 0 && dist(x, z, this.cabinX, this.cabinZ) < 2.1) return true;
+    if (this.cabinLevel > 0 && this.hitsCabin(x, z)) return true;
     for (const t of this.trees) {
       if (!t.felled && dist(x, z, t.x, t.z) < 0.85 * t.scale) return true;
     }
@@ -1448,12 +1607,34 @@ export class Game {
       if (dist(x, z, r.x, r.z) < r.r) return true;
     }
     for (const w of this.walls) {
-      if (w.hp > 0 && dist(x, z, w.x, w.z) < 0.85) return true;
+      if (w.hp > 0 && this.distToSegment(x, z, w.x, w.z, w.yaw, 1.15) < 0.42) return true;
     }
     for (const p of this.props) {
-      if (dist(x, z, p.x, p.z) < (p.kind === "gate" ? 0.7 : 0.8)) return true;
+      if (p.kind === "gate") {
+        if (this.distToSegment(x, z, p.x, p.z, p.yaw, 0.95) < 0.4) return true;
+      } else if (dist(x, z, p.x, p.z) < 0.8) return true;
     }
     return false;
+  }
+
+  private hitsCabin(x: number, z: number): boolean {
+    const dx = x - this.cabinX;
+    const dz = z - this.cabinZ;
+    const c = Math.cos(this.cabinYaw);
+    const s = Math.sin(this.cabinYaw);
+    const lx = dx * c - dz * s;
+    const lz = dx * s + dz * c;
+    const depth = this.cabinLevel > 1 ? 2.35 : 1.9;
+    return Math.abs(lx) < 2.2 && Math.abs(lz) < depth;
+  }
+
+  private distToSegment(x: number, z: number, ox: number, oz: number, yaw: number, half: number): number {
+    const ax = Math.cos(yaw);
+    const az = -Math.sin(yaw);
+    const dx = x - ox;
+    const dz = z - oz;
+    const t = clamp(dx * ax + dz * az, -half, half);
+    return dist(x, z, ox + ax * t, oz + az * t);
   }
 
   private updateDeer(dt: number): void {
@@ -1887,7 +2068,7 @@ export class Game {
 
     if (this.cabinLevel > 0 && Math.random() < dt * 2.4) {
       const puff = makeSmokePuff();
-      const yaw = 0.4;
+      const yaw = this.cabinYaw;
       const lx = -1.22;
       const lz = -0.42;
       puff.position.set(
@@ -1912,7 +2093,7 @@ export class Game {
 
   private promptText(): string {
     if (this.craftOpen || this.buildOpen) return "";
-    if (this.placeMode) return "Tap snow to place";
+    if (this.placeMode) return "Rotate, then tap snow or Place";
     if (dist(this.playerX, this.playerZ, 31.2, 30.4) < 3.2 && this.bear.alive) return "Grizzly guards the sled";
     return "";
   }
@@ -1945,6 +2126,7 @@ export class Game {
       placeMode: this.placeMode,
       craftOpen: this.craftOpen,
       buildOpen: this.buildOpen,
+      placing: !!this.placeMode,
       hasCloak: this.hasCloak,
       hasRecurve: this.hasRecurve,
       hasReinforcedAxe: this.hasReinforcedAxe,
@@ -1970,7 +2152,7 @@ export class Game {
   }
 
   private syncRotateOverlay(): void {
-    const show = isPortraitPhone() && !this.portraitDismissed;
+    const show = this.screen === "play" && isPortraitPhone() && !this.portraitDismissed;
     this.hud.setRotateOverlay(show);
   }
 
